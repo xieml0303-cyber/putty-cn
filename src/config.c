@@ -1539,6 +1539,7 @@ struct sessionsaver_data {
     dlgcontrol *initbutton;     /* cn: 恢复到设置初始化快照 */
     dlgcontrol *logbutton;      /* cn: 本次连接记录会话日志（复选框） */
     dlgcontrol *loadkeybutton;  /* cn: 凭据框右侧的「载入密钥」 */
+    dlgcontrol *protradio;      /* cn: 「连接类型」单选组，历史条目回填协议后要刷新 */
     /*
      * cn: 密码框当前是否明文显示。切页会销毁重建面板控件，重建出来的
      * 密码框又退回 ES_PASSWORD 的掩码态，所以状态得存在这里，每次面板
@@ -2474,6 +2475,18 @@ static void select_history_entry(struct sessionsaver_data *ssd,
                 conf_set_int(conf, CONF_port, rc->port);
             }
             /*
+             * cn: 连接类型回填。旧条目 protocol 0 = 未记录，保持当前
+             * 选择不动；Telnet 条目必须把连接类型切回去 —— 否则按
+             * 默认的 SSH 去握手一台 Telnet 服务器，版本交换永远等不到
+             * 响应，表现为「正在连接...」长时间挂死（2026-11-16 实测）。
+             * CONF_protocol 是连接目标的一部分，与 host/port 同级。
+             */
+            if ((rc->protocol == PROT_TELNET || rc->protocol == PROT_SSH) &&
+                ssd->protradio) {
+                conf_set_int(conf, CONF_protocol, rc->protocol);
+                dlg_refresh(ssd->protradio, dlg);
+            }
+            /*
              * 用户名与端口同构：条目里记了才回填（旧条目没有，用户名
              * 框保持不动）。列表文本不含用户名，显示层不受影响。
              */
@@ -2762,7 +2775,8 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                 add_recent_conn(conf_get_str(conf, CONF_host),
                                 conf_get_int(conf, CONF_port),
                                 conf_get_str_ambi(conf, CONF_username, NULL),
-                                cn_password_for_history());
+                                cn_password_for_history(),
+                                conf_get_int(conf, CONF_protocol));
                 cn_adopt_current_folder(ssd, conf);
             }
             /*
@@ -2971,7 +2985,8 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                     add_recent_conn(conf_get_str(conf, CONF_host),
                                     conf_get_int(conf, CONF_port),
                                     conf_get_str_ambi(conf, CONF_username, NULL),
-                                    cn_password_for_history());
+                                    cn_password_for_history(),
+                                    conf_get_int(conf, CONF_protocol));
                     cn_adopt_current_folder(ssd, conf);
                 }
                 dlg_end(dlg, 1);
@@ -3801,6 +3816,7 @@ void setup_config_box(struct controlbox *b, bool midsession,
                               HELPCTX(session_hostname),
                               config_protocols_handler, P(hp));
         hp->protradio = c;
+        ssd->protradio = c;   /* cn: 历史条目回填协议后刷新用 */
         c->radio.buttons = sresize(c->radio.buttons, PROTOCOL_LIMIT, char *);
         c->radio.shortcuts = sresize(c->radio.shortcuts, PROTOCOL_LIMIT, char);
         c->radio.buttondata = sresize(c->radio.buttondata, PROTOCOL_LIMIT,

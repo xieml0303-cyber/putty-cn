@@ -107,13 +107,21 @@ struct recent_conn {
      * 了密码仍是同一条会话，只是密码跟着更新。
      */
     char *password;
+    /*
+     * cn: 连接类型（PROT_TELNET / PROT_SSH），0 = 未记录（旧条目）。
+     *
+     * host:port 只描述目标地址，不描述怎么跟它说话：同一台设备的
+     * 23 端口挂的是 Telnet 服务，按默认 SSH 去握手只会挂在「正在
+     * 连接...」。连接类型跟密码一样是会话属性，随本次连接更新。
+     */
+    int protocol;
 };
 
 /* caller frees via free_recent_conns */
 struct recent_conn *get_recent_conns(int *count);
 /* cn: password 传 NULL 表示这次没拿到密码，条目里原有的密码保持不变 */
 void add_recent_conn(const char *host, int port, const char *username,
-                     const char *password);
+                     const char *password, int protocol);
 void del_recent_conn(const char *host, int port, const char *username);
 void free_recent_conns(struct recent_conn *list, int count);
 

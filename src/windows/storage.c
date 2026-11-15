@@ -1034,9 +1034,19 @@ struct recent_conn *get_recent_conns(int *count)
                 sfree(sealed);
         }
 
+        /*
+         * cn: 连接类型。旧条目没有 N.protocol 值，读回 0 = 未记录，
+         * 回填时保持当前选择不动；Telnet 条目必须带着协议走。
+         */
         list = sresize(list, n+1, struct recent_conn);
         list[n].host = host;
         list[n].port = port;
+        snprintf(valname, sizeof(valname), "%d.protocol", n);
+        {
+            DWORD protval;
+            list[n].protocol =
+                get_reg_dword(key, valname, &protval) ? (int)protval : 0;
+        }
         list[n].username = username;
         list[n].folder = folder;
         list[n].label = label;
@@ -1066,6 +1076,14 @@ static void put_recent_conns(struct recent_conn *list, int n)
         if (list[i].port > 0) {
             snprintf(valname, sizeof(valname), "%d.port", i);
             put_reg_dword(key, valname, (DWORD)list[i].port);
+        }
+        /*
+         * cn: 连接类型非 0 才落盘，0（未记录/旧条目）不写值 —— 与端口
+         * 同构，读回时按 0 处理，回填保持当前选择。
+         */
+        if (list[i].protocol > 0) {
+            snprintf(valname, sizeof(valname), "%d.protocol", i);
+            put_reg_dword(key, valname, (DWORD)list[i].protocol);
         }
         /* 用户名非空才落盘；空值不写，读回自然按旧条目处理。 */
         if (list[i].username && list[i].username[0]) {
@@ -1100,7 +1118,7 @@ static void put_recent_conns(struct recent_conn *list, int n)
 }
 
 void add_recent_conn(const char *host, int port, const char *username,
-                     const char *password)
+                     const char *password, int protocol)
 {
     int n, i, j;
     struct recent_conn *old, *newlist;
@@ -1128,6 +1146,12 @@ void add_recent_conn(const char *host, int port, const char *username,
     j = 0;
     newlist[j].host = dupstr(host);
     newlist[j].port = port;
+    /*
+     * cn: 连接类型以本次连接为准 —— 同一 host:port 换了协议（比如从
+     * SSH 改成 Telnet），记录必须跟着变，否则下一条目还是旧协议。
+     * 参数 <= 0 视为调用方不知道（保持 0 = 未记录），不做继承。
+     */
+    newlist[j].protocol = (protocol > 0) ? protocol : 0;
     newlist[j].username = dupstr(user);
     newlist[j].folder = dupstr(inherited);
     newlist[j].label = dupstr(inherited_label);
@@ -1146,6 +1170,7 @@ void add_recent_conn(const char *host, int port, const char *username,
             continue;
         newlist[j].host = dupstr(old[i].host);
         newlist[j].port = old[i].port;
+        newlist[j].protocol = old[i].protocol;
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);
