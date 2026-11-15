@@ -89,6 +89,8 @@ add_executable(putty
   sftpwin.c
   cn-crash-trace.c
   cn-toast.c
+  cn-passbox-icons.c
+  cn-folder-icon.c
   ${CMAKE_SOURCE_DIR}/ssh/sftp.c
   ${CMAKE_SOURCE_DIR}/ssh/sftpcommon.c
   ${CMAKE_SOURCE_DIR}/stubs/no-console.c
@@ -98,7 +100,7 @@ add_dependencies(putty generated_licence_h)
 target_link_libraries(putty
   guiterminal guimisc eventloop sshclient otherbackends settings
   network keygen crypto
-  comctl32 ole32 shell32 shlwapi
+  comctl32 ole32 shell32 shlwapi msimg32
   utils
   ${platform_libraries})
 set_target_properties(putty PROPERTIES WIN32_EXECUTABLE ON)

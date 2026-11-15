@@ -23,6 +23,8 @@
 
 #include <commctrl.h>
 
+#include "cn-folder-icon.h"
+
 #define GAPBETWEEN 3
 #define GAPWITHIN 1
 #define GAPXBOX 7
@@ -2651,6 +2653,18 @@ void dlg_editbox_set_plain(dlgparam *dp, dlgcontrol *ctrl, bool plain)
     InvalidateRect(hwnd, NULL, TRUE);
 }
 
+/*
+ * cn: 取控件底层窗口句柄。
+ *
+ * 密码框要在框内嵌自绘图标，而 config.c 手里只有 dlgcontrol 指针，
+ * cn_ctrl_pick_hwnd 又是本文件的 static，所以开这么一个薄壳子。
+ * 找不到窗口（控件已随切页销毁）时返回 NULL，调用方自己判空。
+ */
+HWND dlg_ctrl_get_hwnd(dlgparam *dp, dlgcontrol *ctrl)
+{
+    return cn_ctrl_pick_hwnd(dp, ctrl, NULL);
+}
+
 void dlg_update_apply_buttons(dlgparam *dp)
 {
     if (!dp->ctrlbox || !dp->track_changes)
@@ -2832,6 +2846,22 @@ bool winctrl_handle_command(struct dlgparam *dp, UINT msg,
                     int rule = r.right - colwidth;
                     RECT hr = r, pr = r;
                     wchar_t *tab = text ? wcschr(text, L'\t') : NULL;
+                    /*
+                     * cn: 目录行的行首画星标文件夹图标（像素数据在
+                     * cn-folder-icon.c），文字整体右移让位。目录 id
+                     * 由 config.c 从 -1000 往下排（CN_FOLDER_ID_BASE），
+                     * 这里用同一魔数识别；普通会话行和「..」返回行
+                     * 不受影响。
+                     */
+                    bool is_folder = ((int)di->itemData <= -1000);
+                    int icon_w = 0;
+
+                    if (is_folder) {
+                        icon_w = cn_folder_icon_width();
+                        cn_folder_icon_draw(hdc, r.left + HOSTPORT_GAP,
+                                            r.top + ((r.bottom - r.top) -
+                                                     cn_folder_icon_height()) / 2);
+                    }
 
                     if (tab) {
                         *tab = L'\0';  /* split in place */
@@ -2848,7 +2878,7 @@ bool winctrl_handle_command(struct dlgparam *dp, UINT msg,
                         hr.right = r.right - HOSTPORT_GAP;
                     }
 
-                    hr.left += HOSTPORT_GAP;
+                    hr.left += HOSTPORT_GAP + (icon_w ? icon_w + 2 : 0);
                     DrawTextW(hdc, text, -1, &hr,
                              DT_LEFT | DT_VCENTER | DT_SINGLELINE |
                              DT_NOPREFIX);

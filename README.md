@@ -1,8 +1,8 @@
-# PuTTY 0.85-cn8 中文版（Windows 64 位）
+# PuTTY 0.85-cn8.1 中文版（Windows 64 位）
 
 基于 [larryli/PuTTY](https://github.com/larryli/PuTTY)（原 Google Code `puttycn` 项目）的中文翻译源码，使用 MSYS2 + MinGW-w64 + CMake 在本地编译生成 `putty.exe`。
 
-> 本构建只交付 `putty.exe` 本体（含内置 SFTP 双栏文件传输）。上游的 `puttygen.exe`、`plink.exe`、`pscp.exe`、`psftp.exe`、`pageant.exe`、`puttytel.exe` 已从构建与安装包中移除 —— 它们在本汉化分支中从未随 `putty.exe` 同步维护。
+> 本构建只交付 `putty.exe` 本体（含内置 SFTP 双栏文件传输）。上游的 `puttygen.exe`、`plink.exe`、`pscp.exe`、`psftp.exe`、`pageant.exe`、`puttytel.exe` 已从构建中移除 —— 它们在本汉化分支中从未随 `putty.exe` 同步维护。
 
 在汉化基线之上，本仓库针对国内网络设备运维场景做了界面与交互改造：默认 SSH 连接（主机名留空、端口 22）、「保存」不携带连接目标、串口一键切换且串口线自动匹配本机真实端口、会话页历史连接记录与目录分组（支持条目内就地改名）、配置页标题样式统一等。
 
@@ -13,7 +13,6 @@
 | 目录 | 内容 |
 |------|------|
 | `src/` | 完整源码，基线为 larryli/PuTTY master（commit `7ddf3ae`，版本 0.85），含本项目的界面与串口改造 |
-| `installer/` | Inno Setup 安装包脚本（`putty-cn.iss`）与图标资源 |
 | `dist/` | 本地构建产物（不入版本库）：`putty.exe`（图形界面，含 SFTP 双栏） |
 | `workspace/` | 本地资料夹（不入库）：报告、设计文档、注册表备份与本机测试脚本 |
 
@@ -31,7 +30,7 @@
 | `storage.h`、`dialog.h`、`windows/platform.h` | 新增串口枚举、信息弹窗、只读编辑框等接口声明 |
 | `unix/storage.c`、`unix/dialog.c` | 对应接口的非 Windows 实现 |
 | `conf.h`、`be_list.c` | 默认连接方式 SSH（主机名留空、端口 22），「保存」不携带连接目标；串口参数按华为、华三网络设备 Console 口的标准预置（9600、8 数据位、1 停止位、无校验、无流控）；串口线默认留空，由界面按本机端口自动匹配 |
-| `version.h`、`LATEST.VER` | 版本号递增为 0.85-cn8（`TEXTVER`、`SSHVER`、`BINARY_VERSION` 同步） |
+| `version.h`、`LATEST.VER` | 版本号递增为 0.85-cn8.1（`TEXTVER`、`SSHVER`、`BINARY_VERSION` 同步） |
 | `windows/sftpwin.c` | 文件传输窗口整体改造：远端面板移至左侧、列头居中与内容右对齐（header 子类自绘）、列宽按内容实测、文件操作迁入右键菜单、传输按钮随选中启用、目录递归传输、拖放上传、同名覆盖三按钮提示、危险按钮悬停高光 |
 | `windows/cn-toast.c`、`windows/cn-toast.h` | 抽取的公共 Toast 轻提示模块（分层窗口 + 自绘圆角 + 滑入/停留/淡出），供会话窗口与文件传输窗口共用 |
 | `windows/window.c`、`windows/win-gui-seat.h` | 「会话」菜单新增「重启会话」（离线可点，用于重连）；新增顶级「日志」菜单，含「开始记录日志」「停止记录日志」，操作后弹 Toast 反馈 |
@@ -49,28 +48,19 @@
 | `storage.h`、`windows/storage.c`、`unix/storage.c` | 历史连接记录新增密码字段（`RecentHosts` 下的 `N.password`），经 Windows DPAPI 加密后以 `dpapi1:` + Base64 形式存储，**不会明文落盘**；换用户或换机器导致解不开时按无密码处理，需在配置框重填 |
 | `config.c`、`dialog.h`、`windows/controls.c`、`unix/dialog.c` | 密码框右侧新增「显/隐」切换按钮（`dlg_editbox_set_plain()`），切明文时保存原掩码字符、恢复时原样塞回，不重建控件、不丢文本与光标 |
 
-## 安装包（推荐）
+## 下载与运行（免安装）
 
-从 [Releases](https://github.com/xieml0303-cyber/putty-cn/releases/latest) 下载 `putty-cn-0.85-cn8-setup.exe`，双击运行、按中文向导安装即可：
+从 [Releases](https://github.com/xieml0303-cyber/putty-cn/releases/latest) 下载 `putty.exe`，单文件、64 位、免安装，拷到任意目录双击即可运行；配置保存在注册表中，不依赖任何外部运行库。
 
-- 装到当前用户目录 `%LOCALAPPDATA%\Programs\PuTTY-cn`，不需要管理员权限；
-- 自动创建开始菜单项与桌面快捷方式，安装完可直接启动；
-- 卸载走「设置 → 应用」或开始菜单里的卸载项。
+程序未做代码签名，首次运行时 Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可。
 
-安装包未做代码签名，首次运行时 Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可。
+> 每次构建都会嵌入新的构建时间戳，哈希必然变化，故不在 README 中固定；请以对应 Release 页面公布的 SHA256 为准。
 
-> 安装包每次重打都会嵌入新的构建时间戳，哈希必然变化，故不在 README 中固定；请以对应 Release 页面公布的 SHA256 为准。
-
-## 免安装版
-
-`putty.exe` 为 0.85-cn8 构建、64 位、免安装。安装包仅含该程序；如需单文件版本，可按
-[构建说明](#自行构建)自行编译，或用解压工具从安装包中取出。
-
-下表为 0.85-cn8 构建产物的基准值，可用于核对自行构建或从安装包提取的文件：
+下表为 0.85-cn8.1 构建产物的基准值，可用于核对自行构建或下载的文件：
 
 | 文件 | 用途 | 大小（字节） | SHA256 |
 |------|------|-------------|--------|
-| `putty.exe` | 图形界面终端（SSH / Telnet / 串口 / SFTP 双栏） | 3,026,561 | `8f7b6fcec96797f15933f20407adc659cff7464ac5b3d64a3c9710fdc9d2fa0e` |
+| `putty.exe` | 图形界面终端（SSH / Telnet / 串口 / SFTP 双栏） | 3,033,465 | `aa3e4a8fd0e4f765e45a189fd391380c4b4a4857cec9334cb553c02349c7b7f6` |
 
 - 仅依赖系统 DLL（ADVAPI32、COMCTL32、GDI32、IMM32、KERNEL32、SHELL32、USER32、comdlg32、msvcrt、ole32），无需 MinGW 运行库。
 - `putty.exe` 启动后窗口标题为「PuTTY 配置」（英文版为 "PuTTY Configuration"）。
@@ -172,7 +162,7 @@ PuTTY 不会自动保存设置。改完参数后需要点窗口右下角的「�
 2. **`putty host command` 写法有陷阱**。`putty 127.0.0.1 "echo hello"` 会把 `"echo hello"` 当作端口号（atoi 得 0），报「无法分配请求的地址」。远程命令请用 `-m <命令文件>` 传入。
 3. **只认 PuTTY 原生 `.ppk` 私钥**。OpenSSH 新格式与旧 PEM 格式均无法加载；可用 `workspace/tests/gen-ppk.js` 生成 ed25519 PPK v3，或用官方 PuTTYgen 导入转换后指向该文件。
 4. **串口下拉框只读**，只能从本机枚举到的端口中选择，不能手输 `\\.\COM10` 这类设备路径；本机没有任何串口时列表为空。Unix 版不受影响。
-5. **只提供 `putty.exe`**。`puttygen`、`plink`、`pscp`、`psftp`、`pageant`、`puttytel` 已从构建与安装包中移除。如需这些程序，可用官方 PuTTY 0.85 对应版本，或按上方构建说明把 CMake 里的对应目标加回来自行编译（源码仍在树上）。
+5. **只提供 `putty.exe`**。`puttygen`、`plink`、`pscp`、`psftp`、`pageant`、`puttytel` 已从构建中移除。如需这些程序，可用官方 PuTTY 0.85 对应版本，或按上方构建说明把 CMake 里的对应目标加回来自行编译（源码仍在树上）。
 
 ## 自行构建
 
@@ -185,7 +175,7 @@ cmake --build build --target putty -j
 ```
 
 产物为 `src/build/` 下的同名 exe。发布时复制到 `dist/` 便于本地取用，但 `dist/*.exe`
-已在 `.gitignore` 中，二进制不随源码提交；对外分发走 GitHub Releases 上传安装包。
+已在 `.gitignore` 中，二进制不随源码提交；对外分发走 GitHub Releases 上传 `putty.exe`。
 本项目的构建产物由上述流程产出（gcc 16.2.0 / cmake 4.4.4 / ninja）。
 
 ## 复现测试
@@ -210,6 +200,8 @@ powershell -File test-putty.ps1   # 终端 B：运行四项测试
 - 宽字符化改造：`workspace/reports/2026-11-13-ACP936宽字符化改造与回归.md`
 - Telnet 自动登录与密码持久化：`workspace/reports/2026-11-13-Telnet自动登录与密码持久化.md`
 - 0.85-cn8 发布：`workspace/reports/2026-11-13-发布v0.85-cn8到GitHub.md`
+- 配置界面三项缺陷修复与密码框改造：`workspace/reports/2026-11-13-配置界面三项缺陷修复与密码框改造.md`
+- 0.85-cn8.1 版本号递增与安装包重打：`workspace/reports/2026-11-13-cn8.1版本号递增与安装包重打.md`
 
 ## 许可证
 

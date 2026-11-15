@@ -57,6 +57,19 @@ if ($LASTEXITCODE -ne 0) {
     throw "ninja failed with exit code $LASTEXITCODE"
 }
 
+# cn: 构建成功后把 putty.exe 同步到 dist\（2026-11-14 主人指示：
+# dist 与 build 永远保持一致，发版直接从 dist 取，不再人工拷贝）。
+# 仅当本次目标里包含 putty 时才同步，pterm 等其它目标不受影响。
+if ($Targets -contains "putty") {
+    $exe = Join-Path $BuildDir "putty.exe"
+    $distDir = Join-Path $PSScriptRoot "dist"
+    if (-not (Test-Path $distDir)) {
+        New-Item -ItemType Directory -Path $distDir | Out-Null
+    }
+    Copy-Item $exe (Join-Path $distDir "putty.exe") -Force
+    Write-Host "Synced to dist\putty.exe"
+}
+
 Write-Host ""
 Write-Host "Build OK: $($Targets -join ', ')"
 

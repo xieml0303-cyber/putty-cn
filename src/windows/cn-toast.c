@@ -175,11 +175,12 @@ static void cn_toast_paint(HWND hwnd, HDC hdc, CnToast *t)
 }
 
 /*
- * 摆位：水平居中于宿主窗口客户区，贴着 pos 指定的那条边。
+ * 摆位：CN_TOAST_CENTER 时居中于宿主窗口客户区正中央；否则水平居中、
+ * 贴着 pos 指定的那条边。
  *
- * anchor 是提示条贴着的那条边，slide 是滑入阶段额外偏移的像素数 ——
- * 从边外几像素处滑到位，比原地淡入更有「刚发生了什么」的方向感。
- * 贴底部时往下压，贴顶部时往上抬，方向都朝屏幕外。
+ * slide 是滑入阶段额外偏移的像素数 —— 从目标位置外几像素处滑到位，
+ * 比原地淡入更有「刚发生了什么」的方向感。贴底部时往下压，贴顶部时
+ * 往上抬，居中时从正上方滑下来，方向都朝屏幕内收敛。
  */
 static void cn_toast_place(CnToast *t, int slide)
 {
@@ -195,15 +196,21 @@ static void cn_toast_place(CnToast *t, int slide)
     h = tr.bottom - tr.top;
 
     pt.x = (cr.left + cr.right) / 2;
-    pt.y = cn_toast_dpi(t->gap);
-    if (t->pos == CN_TOAST_TOP)
-        pt.y = cr.top + pt.y;          /* 从客户区顶部往下让出 gap */
-    else
-        pt.y = cr.bottom - pt.y;       /* 从客户区底部往上让出 gap */
+    if (t->pos == CN_TOAST_CENTER) {
+        pt.y = (cr.top + cr.bottom) / 2;   /* 客户区垂直中点，gap 不参与 */
+    } else {
+        pt.y = cn_toast_dpi(t->gap);
+        if (t->pos == CN_TOAST_TOP)
+            pt.y = cr.top + pt.y;          /* 从客户区顶部往下让出 gap */
+        else
+            pt.y = cr.bottom - pt.y;       /* 从客户区底部往上让出 gap */
+    }
     ClientToScreen(t->owner, &pt);
 
     x = pt.x - w / 2;
-    if (t->pos == CN_TOAST_TOP)
+    if (t->pos == CN_TOAST_CENTER)
+        y = pt.y - h / 2 - slide;      /* 居中：滑入时在上方，收拢到中点 */
+    else if (t->pos == CN_TOAST_TOP)
         y = pt.y + slide;              /* 贴顶：滑入时更靠上，收拢到 y */
     else
         y = pt.y - h + slide;          /* 贴底：滑入时更靠下，收拢到底边 */

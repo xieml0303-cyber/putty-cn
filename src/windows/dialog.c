@@ -1437,8 +1437,17 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
         return 0;
 
       case WM_NOTIFY:
+        /*
+         * cn: 树控件是用 WC_TREEVIEWW 建的 Unicode 控件，通知一律走 W
+         * 版（TVN_ITEMEXPANDEDW = -455、TVN_SELCHANGEDW = -451）。这里
+         * 原先只比 TVN_ITEMEXPANDED / TVN_SELCHANGED，它们在非 UNICODE
+         * 构建下展开成 A 版（-406 / -402），两个数对不上，分支永远不
+         * 命中 —— 展开跟随滚动和「点分类切换右侧面板」都是死的。
+         * 两版都认，避免将来控件类型再变动时回归。
+         */
         if (LOWORD(wParam) == IDCX_TREEVIEW &&
-            ((LPNMHDR) lParam)->code == TVN_ITEMEXPANDED) {
+            (((LPNMHDR) lParam)->code == TVN_ITEMEXPANDEDW ||
+             ((LPNMHDR) lParam)->code == TVN_ITEMEXPANDEDA)) {
             /*
              * cn: 展开分类节点后把滚动条拉到最底，让新展开的子项
              * 立即可见（主人反馈：展开后滚动条不自动跟随）。
@@ -1453,7 +1462,8 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
             return 0;
         }
         if (LOWORD(wParam) == IDCX_TREEVIEW &&
-            ((LPNMHDR) lParam)->code == TVN_SELCHANGED) {
+            (((LPNMHDR) lParam)->code == TVN_SELCHANGEDW ||
+             ((LPNMHDR) lParam)->code == TVN_SELCHANGEDA)) {
             /*
              * Selection-change events on the treeview cause us to do
              * a flurry of control deletion and creation - but only
@@ -1505,7 +1515,18 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
             SendMessage (hwnd, WM_SETREDRAW, true, 0);
             InvalidateRect (hwnd, NULL, true);
 
-            SetFocus(((LPNMHDR) lParam)->hwndFrom);     /* ensure focus stays */
+            /*
+             * cn: 切页后焦点默认留在分类树上，方便键盘继续上下切换。
+             * 但如果本页的某个控件在 dlg_refresh 里主动要了焦点（会话页
+             * 的「密钥」按钮会跳到证书页、并把焦点送进私钥框），就不能
+             * 抢回来 —— 否则刚设好的焦点立刻被树吃掉，用户还得再点一次。
+             */
+            {
+                HWND hFocus = GetFocus();
+                if (!hFocus || hFocus == ((LPNMHDR) lParam)->hwndFrom ||
+                    !IsChild(hwnd, hFocus))
+                    SetFocus(((LPNMHDR) lParam)->hwndFrom);
+            }
 
             /* cn: a page switch destroys and recreates the panel
              * controls, which resets the snapshot-button styling —

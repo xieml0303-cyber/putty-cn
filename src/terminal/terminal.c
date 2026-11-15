@@ -1808,7 +1808,9 @@ void term_reconfig(Terminal *term, Conf *conf)
         if (strcmp(old_title, new_title)) {
             sfree(term->window_title);
             term->window_title = dupstr(new_title);
-            term->wintitle_codepage = DEFAULT_CODEPAGE;
+            /* cn: 见 term_setup_window_titles 里的说明：Conf 里的字符串
+             * 一律是 UTF-8，标题转码不能按 CP_ACP 走。 */
+            term->wintitle_codepage = CP_UTF8;
             term->win_title_pending = true;
             term_schedule_update(term);
         }
@@ -1965,7 +1967,15 @@ void term_setup_window_titles(Terminal *term, const char *title_hostname,
         term->window_title = dupstr(appname);
         term->icon_title = dupstr(term->window_title);
     }
-    term->wintitle_codepage = term->icontitle_codepage = DEFAULT_CODEPAGE;
+    /*
+     * cn: 标题里可能带中文（「（在线）」、用户自定标题等），而
+     * window_title 存的是 UTF-8 字节串。若标成 DEFAULT_CODEPAGE
+     * （Windows 上是 CP_ACP，即本机 ANSI 代码页 GBK），窗口层就会
+     * 拿 GBK 去解 UTF-8，中文标题变成「铻?2822镧埚凘绲囯级」这种
+     * 乱码 —— 实测就是这么发现的。Conf 字符串与源码字面量都是
+     * UTF-8，所以这里必须标 CP_UTF8。
+     */
+    term->wintitle_codepage = term->icontitle_codepage = CP_UTF8;
     term->win_title_pending = true;
     term->win_icon_title_pending = true;
 }

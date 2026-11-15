@@ -727,6 +727,13 @@ int dlg_get_ctrl_left(dlgparam *dp, dlgcontrol *ctrl);
  */
 void dlg_editbox_set_plain(dlgparam *dp, dlgcontrol *ctrl, bool plain);
 /*
+ * cn: 取控件底层 HWND。控件已随切页销毁时返回 NULL。
+ *
+ * 给「在输入框内部嵌自绘子窗口」这类需求用 —— 上层只握有 dlgcontrol
+ * 指针，拿不到 HWND 就没法建子窗口。
+ */
+HWND dlg_ctrl_get_hwnd(dlgparam *dp, dlgcontrol *ctrl);
+/*
  * cn: 把配置框跳到 pathname 指定的那一页（如
  * "连接/SSH/认证/证书"）。成功返回 true；对话框没有分类树
  * （如 puttygen 的窗口）或找不到该页时返回 false。

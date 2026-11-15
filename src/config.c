@@ -17,6 +17,7 @@
 #include "dialog.h"
 #include "storage.h"
 #include "tree234.h"
+#include "windows/cn-passbox-icons.h"
 
 #define PRINTER_DISABLED_STRING "无（禁止打印）"
 
@@ -746,10 +747,13 @@ static void config_pass_handler(dlgcontrol *ctrl, dlgparam *dlg,
         cn_passbox_refilling = true;
         dlg_editbox_set(ctrl, dlg, "");
         cn_passbox_refilling = false;
+        cn_trace("PASSH refresh refilling=%d", (int)cn_passbox_refilling);
     } else if (event == EVENT_VALCHANGE) {
         if (cn_passbox_refilling)
             return;             /* 程序回填引起的，不是用户编辑 */
         char *s = dlg_editbox_get(ctrl, dlg);
+        cn_trace("PASSH valchange len=%d refilling=%d", (int)strlen(s),
+                 (int)cn_passbox_refilling);
         cmdline_set_password(s);
         cn_password_cleared_by_user = !s[0];
         smemclr(s, strlen(s));
@@ -1535,7 +1539,6 @@ struct sessionsaver_data {
     dlgcontrol *initbutton;     /* cn: 恢复到设置初始化快照 */
     dlgcontrol *logbutton;      /* cn: 本次连接记录会话日志（复选框） */
     dlgcontrol *loadkeybutton;  /* cn: 凭据框右侧的「载入密钥」 */
-    dlgcontrol *eyebutton;      /* cn: 凭据框右侧的明文切换「小眼睛」 */
     /*
      * cn: 密码框当前是否明文显示。切页会销毁重建面板控件，重建出来的
      * 密码框又退回 ES_PASSWORD 的掩码态，所以状态得存在这里，每次面板
@@ -1716,19 +1719,37 @@ static void set_button_muted(dlgparam *dlg, dlgcontrol *ctrl, bool muted)
 }
 
 /*
- * cn: 把「明文显示」状态施加到密码框与那颗小眼睛上。
+ * cn: 把「明文显示」状态施加到密码框上。
  *
- * 按钮上的字说的是「点它会怎样」，不是「现在是什么」：掩码态显示
- * 「显」（点我看明文），明文态显示「隐」（点我盖回去）。
+ * 早先这里还要顺带改「显 / 隐」按钮的文案；现在切换入口是密码框内部
+ * 那颗眼睛图标，状态由图标自己画的斜杠表示（掩码态有斜杠、明文态没
+ * 有），不需要再维护一段文案。
  */
 static void cn_apply_pass_plain(struct sessionsaver_data *ssd,
                                 dlgparam *dlg)
 {
     if (ssd->passbox)
         dlg_editbox_set_plain(dlg, ssd->passbox, ssd->pass_plain);
-    if (ssd->eyebutton)
-        dlg_label_change(ssd->eyebutton, dlg,
-                         ssd->pass_plain ? "隐" : "显");
+}
+
+/*
+ * cn: 会话页最近一次刷新用的 dlg。
+ *
+ * 密码框里的眼睛图标是个自绘子窗口，它只认窗口句柄，拿不到 config.c
+ * 的 dlg 参数，所以把 dlg 记在这儿供回调使用。配置框全局只有一个，
+ * 静态变量够用。
+ */
+static dlgparam *cn_session_dlg;
+
+/* cn: 眼睛图标被点击 —— 切明文 / 掩码。 */
+static void cn_passbox_eye_toggled(void *ctx)
+{
+    struct sessionsaver_data *ssd = (struct sessionsaver_data *)ctx;
+
+    if (!ssd || !cn_session_dlg || !ssd->passbox)
+        return;
+    ssd->pass_plain = !ssd->pass_plain;
+    cn_apply_pass_plain(ssd, cn_session_dlg);
 }
 
 /*
@@ -1737,7 +1758,7 @@ static void cn_apply_pass_plain(struct sessionsaver_data *ssd,
  *   「载入密钥」——仅在 SSH 协议下显示；主机名与端口填齐才显示为可用。
  *   「连接」    ——SSH/Telnet 要求主机名与端口填齐；串口只要选了串口。
  *
- * 另有「显 / 隐」明文切换按钮，任何协议下都显示，永远可点。
+ * 明文切换不是按钮，而是密码框内部那颗眼睛图标，任何协议下都在。
  *
  * 三个按钮都在不可用状态下保持可点，点下去弹 CN_INPUT_INCOMPLETE_MSG。
  */
@@ -1760,6 +1781,9 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
 
     if (ssd->midsession)
         return;
+
+    /* 眼睛图标是自绘子窗口，回调里拿不到 dlg，记一份给它用。 */
+    cn_session_dlg = dlg;
 
     /*
      * 「载入密钥」只对 SSH 有意义：串口、Telnet 下没有任何密钥认证
@@ -1807,15 +1831,15 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
         /*
          * cn: 密码框最多能长到哪。
          *
-         * 右邻先是「小眼睛」（始终显示），再往右才是「密钥」（仅 SSH）。
-         * 所以硬边界是眼睛按钮的左沿，留 4px 呼吸 —— 越过它按钮就被
-         * 盖住了。拿不到眼睛位置时才退回端口框右端：它和主机名框是同
-         * 一组的两列，合起来占满整行，右端就是本页输入区的自然右界。
+         * 右邻现在是「密钥」按钮（仅 SSH 显示），硬边界取它的左沿留
+         * 4px 呼吸 —— 越过就把按钮盖住了。密钥隐藏时（Telnet / 串口）
+         * 退回端口框右端：它和主机名框是同一组的两列，合起来占满整
+         * 行，右端就是本页输入区的自然右界。
          */
-        if (ssd->eyebutton) {
-            int el = dlg_get_ctrl_left(dlg, ssd->eyebutton);
-            if (el > 0)
-                limit = el - 4;
+        if (ssh && ssd->loadkeybutton) {
+            int kl = dlg_get_ctrl_left(dlg, ssd->loadkeybutton);
+            if (kl > 0)
+                limit = kl - 4;
         }
         if (limit <= 0) {
             int pr = dlg_get_ctrl_left(dlg, ssd->portbox);
@@ -1847,9 +1871,17 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
      * 态，用户明明开着明文却被悄悄盖回去，这里照 pass_plain 重施加。
      * 存活检查的理由同上面的「记录日志」复选框：切到别的页之后本页
      * 控件已销毁，直接拿指针去 dlg_findbyctrl 会命中 assert。
+     *
+     * 顺带把框内的清除 / 眼睛图标装回去 —— 切页后是新控件，挂在旧
+     * 控件上的子窗口已经跟着旧控件一起销毁了。
      */
-    if (ssd->eyebutton && dlg_get_ctrl_base_id(dlg, ssd->eyebutton) >= 0)
+    if (ssd->passbox && dlg_get_ctrl_base_id(dlg, ssd->passbox) >= 0) {
+        HWND hpass = dlg_ctrl_get_hwnd(dlg, ssd->passbox);
+
         cn_apply_pass_plain(ssd, dlg);
+        if (hpass)
+            cn_passbox_icons_sync(hpass, cn_passbox_eye_toggled, ssd);
+    }
 
     set_button_muted(dlg, ssd->okbutton, !filled);
 
@@ -1885,7 +1917,9 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
  */
 
 /*
- * 目录行的显示文本：名字前一个 ▸ 表示「可以进去」，制表符保住两列分栏。
+ * 目录行的显示文本：只有目录名与条目数，制表符保住两列分栏。行首的
+ * 星标文件夹图标由列表自绘（controls.c + cn-folder-icon.c）负责，
+ * 识别依据是行 id（CN_FOLDER_ID_BASE 往下排），文本里不再放前缀字符。
  *
  * 有内容时在后面带上条目数：根层视图不显示目录里的会话，会话被移进去
  * 就从列表上消失了，不给个数字用户会以为移丢了。
@@ -1900,8 +1934,8 @@ static char *recent_folder_row_text(struct sessionsaver_data *ssd, int f)
             n++;
 
     if (n > 0)
-        return dupprintf("▸ %s (%d)\t", ssd->folders[f], n);
-    return dupprintf("▸ %s\t", ssd->folders[f]);
+        return dupprintf("%s (%d)\t", ssd->folders[f], n);
+    return dupprintf("%s\t", ssd->folders[f]);
 }
 
 /* 目录名在 ssd->folders 里的下标，找不到返回 -1。 */
@@ -2401,8 +2435,8 @@ static void cn_hook_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg)
     SetProp(hwnd, "cn_dlg", (HANDLE)dlg);
     /*
      * 必须用 W 版：SetWindowLongPtrA 设置 GWLP_WNDPROC 时会把窗口的
-     * Unicode 标志清掉，控件随即按 ANSI 解释字符串，列表行首的「▸」
-     * 这类 GBK 里没有的字符就会被降级成「?」。配套的
+     * Unicode 标志清掉，控件随即按 ANSI 解释字符串，用户取的目录名
+     * 这类 GBK 之外的字符就会被降级成「?」。配套的
      * CallWindowProcW 同理，A 版会在转交前把字符串消息降级。
      */
     old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)cn_list_wndproc);
@@ -2654,13 +2688,6 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
             }
             sfree(changes);
             conf_free(snap);
-        } else if (ssd->eyebutton && ctrl == ssd->eyebutton) {
-            /*
-             * cn: 明文 / 掩码切换。密码本身一个字都不动，只换显示方式，
-             * 所以不会触发 EN_CHANGE，也就不会污染 cmdline 槽位。
-             */
-            ssd->pass_plain = !ssd->pass_plain;
-            cn_apply_pass_plain(ssd, dlg);
         } else if (!ssd->midsession &&
                    ssd->loadkeybutton && ctrl == ssd->loadkeybutton) {
             /*
@@ -2674,10 +2701,12 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
             }
             /* 切过去之后把焦点送进私钥框，省用户一次点击。 */
             cn_focus_keyfile_on_refresh = true;
-            if (!dlg_navigate_to(dlg, "连接/SSH/认证/证书")) {
-                cn_focus_keyfile_on_refresh = false;
-                dlg_info_msg(dlg, "无法打开密钥设置页，请从左侧分类手动进入"
-                             "「连接 / SSH / 认证 / 证书」。");
+            {
+                if (!dlg_navigate_to(dlg, "连接/SSH/认证/证书")) {
+                    cn_focus_keyfile_on_refresh = false;
+                    dlg_info_msg(dlg, "无法打开密钥设置页，请从左侧分类手动进入"
+                                 "「连接 / SSH / 认证 / 证书」。");
+                }
             }
         } else if (!ssd->midsession &&
                    ssd->xferbutton && ctrl == ssd->xferbutton) {
@@ -3759,6 +3788,47 @@ void setup_config_box(struct controlbox *b, bool midsession,
 
         s = ctrl_getset(b, "会话", "hostport",
                         "填写要连接的目标地址");
+        /*
+         * cn: 「连接类型」置顶 —— 单选组排在整个面板第一行，往下才是
+         * 主机名/端口、用户名/凭据。set 初始就是单列，radio 直接铺满
+         * 整行即可（再调一次 columns(1) 会踩布局器 1→1 的断言），
+         * radio 后收回两列开主机名/端口。
+         */
+        c = ctrl_text(s, "连接类型：", HELPCTX(session_hostname));
+        /* cn change: full-width row; the three buttons are spread
+         * evenly across it by radioline_common's nacross logic. */
+        c = ctrl_radiobuttons(s, NULL, NO_SHORTCUT, 3,
+                              HELPCTX(session_hostname),
+                              config_protocols_handler, P(hp));
+        hp->protradio = c;
+        c->radio.buttons = sresize(c->radio.buttons, PROTOCOL_LIMIT, char *);
+        c->radio.shortcuts = sresize(c->radio.shortcuts, PROTOCOL_LIMIT, char);
+        c->radio.buttondata = sresize(c->radio.buttondata, PROTOCOL_LIMIT,
+                                      intorptr);
+        assert(c->radio.nbuttons == 0);
+        /* UI design assumes there exists at least one 'real' radio button */
+        assert(n_ui_backends > 0 && n_ui_backends < PROTOCOL_LIMIT);
+        for (size_t i = 0; i < n_ui_backends; i++) {
+            assert(backends[i]);
+            c->radio.buttons[c->radio.nbuttons] =
+                dupstr(backends[i]->displayname_tc);
+            c->radio.shortcuts[c->radio.nbuttons] =
+                (backends[i]->protocol == PROT_SSH ? 's' :
+                 backends[i]->protocol == PROT_SERIAL ? 'r' :
+                 backends[i]->protocol == PROT_RAW ? 'w' :  /* FIXME unused */
+                 NO_SHORTCUT);
+            c->radio.buttondata[c->radio.nbuttons] =
+                I(backends[i]->protocol);
+            c->radio.nbuttons++;
+        }
+        /* UI design assumes there exists at least one droplist entry */
+        assert(backends[c->radio.nbuttons]);
+
+        c->radio.buttons[c->radio.nbuttons] = dupstr("Telnet");
+        c->radio.shortcuts[c->radio.nbuttons] = 't';
+        c->radio.buttondata[c->radio.nbuttons] = I(PROT_TELNET);
+        c->radio.nbuttons++;
+
         ctrl_columns(s, 2, 75, 25);
         /*
          * cn: 必须保持 ctrl_combobox（has_list=true）——串口模式下这
@@ -3801,24 +3871,27 @@ void setup_config_box(struct controlbox *b, bool midsession,
          */
         ctrl_columns(s, 1, 100);
         /*
-         * cn: 列宽 42/35/9/14。
+         * cn: 列宽 42/44/14。
          *
-         * 第三列（9%）给「小眼睛」，第四列（14%）给「载入密钥」。
+         * 第二列（44%）给「凭据（密码）」，第三列（14%）给「载入密钥」。
          *
-         * 密码那一列必须守住 35%：标签「凭据（密码）：」七个字符在默认
-         * GUI 字体下实测约 84px，而 35% 换算下来约 88px，刚好放得下 ——
-         * 再窄就截成「凭据（密…」。所以能压缩的只有用户名列，从 50%
-         * 让到 42%（它的标签只有四个字，宽裕得很）。
+         * 密码框内部现在嵌了清除和眼睛两个图标，它们占掉右侧约 31px，
+         * 所以这一列得比原来的 35% 宽一些 —— 44% 换算下来约 111px，
+         * 扣掉图标区还剩约 80px 给口令本身，长口令不会一进去就滚。
+         * 标签「凭据（密码）：」七个字符实测约 84px，44% 也放得下。
          *
-         * 「密钥」两字约 24px，14% 约 35px 够用；眼睛是单字，9% 约
-         * 22px 也够。
+         * 「密钥」两字约 24px，14% 约 35px 够用。
          */
-        ctrl_columns(s, 4, 42, 35, 9, 14);
+        ctrl_columns(s, 3, 42, 44, 14);
         c = ctrl_text(s, "用户名：", HELPCTX(session_hostname));
         c->column = 0;
         c = ctrl_text(s, "凭据（密码）：", HELPCTX(session_hostname));
         c->column = 1;
-        /* 第三列这一行留空，给下一行的按钮让位。 */
+        /*
+         * cn: 第三列这一行留空，给下一行的「密钥」按钮让位。少一个占位，
+         * 「密钥」就会顶到标签行（实测 y=124，而密码框在 y=141），跟
+         * 「凭据（密码）：」挤成一条，看着像没对齐。
+         */
         c = ctrl_text(s, "", HELPCTX(no_help));
         c->column = 2;
 
@@ -3839,27 +3912,18 @@ void setup_config_box(struct controlbox *b, bool midsession,
          * 凭据框右侧 —— 它跟密码是同一个用途的两条路（密钥或口令），
          * 摆在一起用户一眼就知道二选一。仅在 SSH 下显示。
          *
-         * 文案用「密钥」而不是「载入密钥」：第三列按 50/35/15 分下来
-         * 只有 36px，而四个中文字在默认 GUI 字体下实测要 48px 以上，
-         * 会被截成「载入密…」。三字 36px 正好放得下。
-         */
-        /*
-         * cn: 「小眼睛」—— 点一下把密码框从圆点换成明文，再点一下盖回去。
+         * 文案用「密钥」而不是「载入密钥」：这一列只有 14%，约 35px，
+         * 而四个中文字在默认 GUI 字体下实测要 48px 以上，会被截成
+         * 「载入密…」。两个字正好放得下。
          *
-         * 文案用单字：这一列只有 9%，两个字放不下。掩码态写「显」、明文
-         * 态写「隐」，说的都是「点下去会怎样」。高度跟输入框对齐，同下
-         * 面「密钥」按钮。
+         * 明文切换不再是这颗按钮：它改成了密码框内部的一颗眼睛图标，
+         * 见 windows/cn-passbox-icons.c。这里原来占 9% 的那一列也就
+         * 收掉了，宽度还给密码框。
          */
-        ssd->eyebutton = ctrl_pushbutton(s, "显", NO_SHORTCUT,
-                                         HELPCTX(session_hostname),
-                                         sessionsaver_handler, P(ssd));
-        ssd->eyebutton->column = 2;
-        ssd->eyebutton->button.cn_editheight = true;
-
         ssd->loadkeybutton = ctrl_pushbutton(s, "密钥", NO_SHORTCUT,
                                              HELPCTX(ssh_auth_privkey),
                                              sessionsaver_handler, P(ssd));
-        ssd->loadkeybutton->column = 3;
+        ssd->loadkeybutton->column = 2;
         /*
          * cn: 按钮默认按 PUSHBTNHEIGHT（14 个对话框单位）画，比同排的
          * 输入框 EDITHEIGHT（12）高出 2 个单位 —— 当前 DPI 下就是 6px，
@@ -3868,41 +3932,6 @@ void setup_config_box(struct controlbox *b, bool midsession,
          */
         ssd->loadkeybutton->button.cn_editheight = true;
 
-        ctrl_columns(s, 1, 100);
-        c = ctrl_text(s, "连接类型：", HELPCTX(session_hostname));
-        /* cn change: full-width row; the three buttons are spread
-         * evenly across it by radioline_common's nacross logic. */
-        c = ctrl_radiobuttons(s, NULL, NO_SHORTCUT, 3,
-                              HELPCTX(session_hostname),
-                              config_protocols_handler, P(hp));
-        hp->protradio = c;
-        c->radio.buttons = sresize(c->radio.buttons, PROTOCOL_LIMIT, char *);
-        c->radio.shortcuts = sresize(c->radio.shortcuts, PROTOCOL_LIMIT, char);
-        c->radio.buttondata = sresize(c->radio.buttondata, PROTOCOL_LIMIT,
-                                      intorptr);
-        assert(c->radio.nbuttons == 0);
-        /* UI design assumes there exists at least one 'real' radio button */
-        assert(n_ui_backends > 0 && n_ui_backends < PROTOCOL_LIMIT);
-        for (size_t i = 0; i < n_ui_backends; i++) {
-            assert(backends[i]);
-            c->radio.buttons[c->radio.nbuttons] =
-                dupstr(backends[i]->displayname_tc);
-            c->radio.shortcuts[c->radio.nbuttons] =
-                (backends[i]->protocol == PROT_SSH ? 's' :
-                 backends[i]->protocol == PROT_SERIAL ? 'r' :
-                 backends[i]->protocol == PROT_RAW ? 'w' :  /* FIXME unused */
-                 NO_SHORTCUT);
-            c->radio.buttondata[c->radio.nbuttons] =
-                I(backends[i]->protocol);
-            c->radio.nbuttons++;
-        }
-        /* UI design assumes there exists at least one droplist entry */
-        assert(backends[c->radio.nbuttons]);
-
-        c->radio.buttons[c->radio.nbuttons] = dupstr("Telnet");
-        c->radio.shortcuts[c->radio.nbuttons] = 't';
-        c->radio.buttondata[c->radio.nbuttons] = I(PROT_TELNET);
-        c->radio.nbuttons++;
     }
 
     /*

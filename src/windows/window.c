@@ -510,19 +510,19 @@ static void cn_sync_log_menu(WinGuiSeat *wgs)
  * 变化并不显眼 —— 菜单项只是置灰 / 放开，日志开始写盘更是看不见。
  * 给一句即时确认，用户才知道刚才那下真生效了。
  *
- * 贴客户区顶部而不是底部：终端铺满整个客户区，而用户的眼睛和光标都
- * 在最底下那行提示符上，压底部正好糊住正在敲的命令。贴顶部只盖住已经
- * 翻上去的旧输出，1.5 秒后自己散开。
+ * 居中于客户区正中央（2026-11-14 主人指示）：终端里中上部的旧输出被
+ * 短暂盖一下没有关系，1.5 秒后自己散开；居中比贴边更显眼。
  *
- * 没有窗口句柄（无界面环境 / 自检）时直接返回，cn_toast_show 内部也会
- * 拦一道，这里提前退出只是为了少算几次字符串转换。
+ * 没有窗口句柄（无界面环境 / 注释里的自检路径）时直接返回，
+ * cn_toast_show 内部也会拦一道，这里提前退出只是为了少算几次字符串
+ * 转换。
  */
 static void cn_toast_notify(WinGuiSeat *wgs, const char *text)
 {
     if (!wgs || !wgs->term_hwnd)
         return;
     cn_toast_show(&wgs->toast, wgs->term_hwnd, NULL,
-                  CN_TOAST_TOP, 12, text);
+                  CN_TOAST_CENTER, 0, text);
 }
 
 static void close_session(void *vctx)
