@@ -1047,6 +1047,16 @@ struct recent_conn *get_recent_conns(int *count)
             list[n].protocol =
                 get_reg_dword(key, valname, &protval) ? (int)protval : 0;
         }
+        /*
+         * cn: 上次连接有没有勾「记录日志」。旧条目没有 N.logging，
+         * 读回 0 = 未记录，回填时保持不勾选 —— 与旧行为一致。
+         */
+        snprintf(valname, sizeof(valname), "%d.logging", n);
+        {
+            DWORD logval;
+            list[n].logging =
+                get_reg_dword(key, valname, &logval) ? (int)logval : 0;
+        }
         list[n].username = username;
         list[n].folder = folder;
         list[n].label = label;
@@ -1085,6 +1095,14 @@ static void put_recent_conns(struct recent_conn *list, int n)
             snprintf(valname, sizeof(valname), "%d.protocol", i);
             put_reg_dword(key, valname, (DWORD)list[i].protocol);
         }
+        /*
+         * cn: 「记录日志」非 0 才落盘 —— 与协议同构，未勾选不写值，
+         * 读回 0 即保持不勾选。不勾的条目完全等同旧条目。
+         */
+        if (list[i].logging > 0) {
+            snprintf(valname, sizeof(valname), "%d.logging", i);
+            put_reg_dword(key, valname, (DWORD)list[i].logging);
+        }
         /* 用户名非空才落盘；空值不写，读回自然按旧条目处理。 */
         if (list[i].username && list[i].username[0]) {
             snprintf(valname, sizeof(valname), "%d.user", i);
@@ -1118,7 +1136,7 @@ static void put_recent_conns(struct recent_conn *list, int n)
 }
 
 void add_recent_conn(const char *host, int port, const char *username,
-                     const char *password, int protocol)
+                     const char *password, int protocol, int logging)
 {
     int n, i, j;
     struct recent_conn *old, *newlist;
@@ -1152,6 +1170,11 @@ void add_recent_conn(const char *host, int port, const char *username,
      * 参数 <= 0 视为调用方不知道（保持 0 = 未记录），不做继承。
      */
     newlist[j].protocol = (protocol > 0) ? protocol : 0;
+    /*
+     * cn: 「记录日志」同理，以本次连接为准 —— 这次没勾就存 0（不写值），
+     * 这次勾了就存 1。调用方不知道（比如命令行启动）传 0，即回到不记录。
+     */
+    newlist[j].logging = (logging > 0) ? 1 : 0;
     newlist[j].username = dupstr(user);
     newlist[j].folder = dupstr(inherited);
     newlist[j].label = dupstr(inherited_label);
@@ -1171,6 +1194,7 @@ void add_recent_conn(const char *host, int port, const char *username,
         newlist[j].host = dupstr(old[i].host);
         newlist[j].port = old[i].port;
         newlist[j].protocol = old[i].protocol;
+        newlist[j].logging = old[i].logging;
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);
@@ -1196,6 +1220,13 @@ void del_recent_conn(const char *host, int port, const char *username)
             continue;
         newlist[j].host = dupstr(old[i].host);
         newlist[j].port = old[i].port;
+        /*
+         * cn: 删掉别的条目时，保留项的这两个值必须跟着复制 —— 漏一个
+         * 就等于「删 A 顺手把 B 的协议和日志开关抹了」。协议这处早先
+         * 就漏过，2026-11-16 随日志开关一起补齐。
+         */
+        newlist[j].protocol = old[i].protocol;
+        newlist[j].logging = old[i].logging;
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);

@@ -115,13 +115,23 @@ struct recent_conn {
      * 连接...」。连接类型跟密码一样是会话属性，随本次连接更新。
      */
     int protocol;
+    /*
+     * cn: 这条会话上次连接时有没有勾「记录日志」，0 = 未记录（旧条目），
+     * 1 = 记录。
+     *
+     * 勾选原本是一次性意图（只写静态槽位、不写 Conf），但它同样是会话
+     * 属性：常连的设备往往每次都要抓配置，每回重勾一遍没意义。回填时
+     * 只把槽位置位，Conf 里的 logtype 一律不动 —— 用户配置仍然干净，
+     * 下次开程序默认还是不记录。
+     */
+    int logging;
 };
 
 /* caller frees via free_recent_conns */
 struct recent_conn *get_recent_conns(int *count);
 /* cn: password 传 NULL 表示这次没拿到密码，条目里原有的密码保持不变 */
 void add_recent_conn(const char *host, int port, const char *username,
-                     const char *password, int protocol);
+                     const char *password, int protocol, int logging);
 void del_recent_conn(const char *host, int port, const char *username);
 void free_recent_conns(struct recent_conn *list, int count);
 

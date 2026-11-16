@@ -1007,7 +1007,7 @@ struct recent_conn *get_recent_conns(int *count)
 }
 
 void add_recent_conn(const char *host, int port, const char *username,
-                     const char *password, int protocol)
+                     const char *password, int protocol, int logging)
 {
 }
 

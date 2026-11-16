@@ -905,6 +905,30 @@ void cn_reset_log_request(void)
 }
 
 /*
+ * cn: 按历史条目里记的开关状态，把「记录日志」意图置位或清掉。
+ *
+ * 回填走的仍是静态槽位，不碰 Conf 的 logtype —— 用户配置保持干净，
+ * 下次开程序默认还是不记录。这与「协议」那种回填不同：协议是连接
+ * 目标的一部分，必须写进 Conf；日志是「这一轮要不要记」的意愿，
+ * 位置本来就该在槽位里。
+ *
+ * 路径必须在这里重新算：槽位里的旧路径是上一条会话的（可能还是别的
+ * 主机名），照搬会把日志记到错误的名字下。enable 为真时按当前 Conf
+ * 里的目标现算一份。
+ */
+static void cn_set_log_request_from_history(Conf *conf, bool enable)
+{
+    sfree(cn_session_logfile_request);
+    cn_session_logfile_request = NULL;
+    cn_session_logtype_request = 0;
+
+    if (enable) {
+        cn_session_logfile_request = cn_log_path_for_runtime(conf);
+        cn_session_logtype_request = LGTYP_ASCII;
+    }
+}
+
+/*
  * cn: 生成「一次性日志」的完整路径：程序目录\主机名_年月日_时分秒.log
  *
  * 文件名里不拼 &H 占位符而是直接写死主机名，是因为占位符由 logging.c
@@ -2510,6 +2534,19 @@ static void select_history_entry(struct sessionsaver_data *ssd,
                                  ? rc->password : NULL);
             /* 这是程序回填，不是用户清空，别把记录里的密码当垃圾删了。 */
             cn_password_cleared_by_user = false;
+            /*
+             * cn: 「记录日志」回填。旧条目 logging 0 = 未记录，按不勾选
+             * 处理 —— 与协议相反，这里不做「保持当前」：日志是每次连接
+             * 现决定的意愿，条目里没记就是当时没开，不能因为这轮手动勾过
+             * 就顺延给别的会话。
+             *
+             * 必须排在上面 host/port 回填之后：cn_log_path_for_runtime
+             * 按 Conf 里的目标生成文件名，早一步就会算成上一个主机。
+             */
+            cn_set_log_request_from_history(conf, rc->logging > 0);
+            if (ssd->logbutton && dlg_get_ctrl_base_id(dlg, ssd->logbutton) >= 0)
+                dlg_checkbox_set(ssd->logbutton, dlg,
+                                 cn_session_logtype_request != 0);
             cn_session_buttons_changed(dlg, conf);
         }
     }
@@ -2776,7 +2813,8 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                                 conf_get_int(conf, CONF_port),
                                 conf_get_str_ambi(conf, CONF_username, NULL),
                                 cn_password_for_history(),
-                                conf_get_int(conf, CONF_protocol));
+                                conf_get_int(conf, CONF_protocol),
+                                cn_session_logtype_request != 0);
                 cn_adopt_current_folder(ssd, conf);
             }
             /*
@@ -2986,7 +3024,8 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                                     conf_get_int(conf, CONF_port),
                                     conf_get_str_ambi(conf, CONF_username, NULL),
                                     cn_password_for_history(),
-                                    conf_get_int(conf, CONF_protocol));
+                                    conf_get_int(conf, CONF_protocol),
+                                    cn_session_logtype_request != 0);
                     cn_adopt_current_folder(ssd, conf);
                 }
                 dlg_end(dlg, 1);
