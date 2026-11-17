@@ -364,6 +364,32 @@ char *conf_get_str_str(Conf *conf, int primary, const char *secondary)
     return ret;
 }
 
+/*
+ * cn: 整型子键的安全探测版本（2026-11-17）。
+ *
+ * conf_get_int_int 对不存在的子键直接 assert 崩溃，而各张整型子键表
+ * 的长度并不一致（KEX_MAX / HK_MAX / CIPHER_MAX / ngsslibs / wordness
+ * 各不相同），调用方在「不知道表多长」的场合（例如 conf_equal 逐项
+ * 比对）无法安全遍历。这里返回 found 告诉调用方这个子键到底存不存在。
+ *
+ * 与 conf_get_str_str_opt 同构：先查树，查不到就老实说查不到，
+ * 绝不 assert。
+ */
+int conf_get_int_int_opt(Conf *conf, int primary, int secondary, bool *found)
+{
+    struct key key;
+    struct conf_entry *entry;
+
+    assert(conf_key_info[primary].subkey_type == CONF_TYPE_INT);
+    assert(conf_key_info[primary].value_type == CONF_TYPE_INT);
+    key.primary = primary;
+    key.secondary.i = secondary;
+    entry = find234(conf->tree, &key, NULL);
+    if (found)
+        *found = (entry != NULL);
+    return entry ? entry->value.u.intval : 0;
+}
+
 char *conf_get_str_strs(Conf *conf, int primary,
                         char *subkeyin, char **subkeyout)
 {

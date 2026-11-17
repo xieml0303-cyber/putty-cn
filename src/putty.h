@@ -1880,6 +1880,12 @@ void conf_copy_into(Conf *dest, Conf *src);
 bool conf_get_bool(Conf *conf, int key);
 int conf_get_int(Conf *conf, int key);
 int conf_get_int_int(Conf *conf, int key, int subkey);
+/*
+ * cn: 整型子键的安全探测版（2026-11-17）。子键不存在时返回 0 并把
+ * *found 置 false，绝不 assert —— conf_get_int_int 会直接崩，
+ * 而各张整型子键表长度不一致，逐项比对时无法预知边界。
+ */
+int conf_get_int_int_opt(Conf *conf, int key, int subkey, bool *found);
 char *conf_get_str(Conf *conf, int key);   /* result still owned by conf */
 char *conf_get_utf8(Conf *conf, int key);   /* result still owned by conf */
 char *conf_get_str_ambi( /* result still owned by conf; 'utf8' may be NULL */

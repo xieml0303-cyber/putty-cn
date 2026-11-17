@@ -783,6 +783,35 @@ bool conf_equal(const Conf *a, const Conf *b)
                 info->value_type == CONF_TYPE_STR &&
                 !cn_map_equal_const(a, b, key))
                 return false;
+            /*
+             * cn: 整型子键表也要比较（2026-11-17 修）。
+             *
+             * 原先这里一律 continue，导致 ssh_kexlist / ssh_hklist /
+             * ssh_cipherlist / ssh_gsslist / wordness 这些整型子键表
+             * 完全不参与比对。后果是：在「算法优先级」框里点上移/下移
+             * 明明改了排序，conf_equal 却报「没有变化」，保存按钮一直
+             * 灰着按不下去，改动也进不了改动清单。
+             *
+             * 遍历办法：secondary 从 0 起逐项探测，两侧都取不到就停。
+             * 各表长度不同（KEX_MAX 11 / HK_MAX 6 / CIPHER_MAX ...），
+             * 不能写死上限，所以用 conf_get_int_int_opt 这种不会
+             * assert 的读法。
+             */
+            if (info->subkey_type == CONF_TYPE_INT &&
+                info->value_type == CONF_TYPE_INT) {
+                int secondary;
+                for (secondary = 0; ; secondary++) {
+                    bool fa = false, fb = false;
+                    int va = conf_get_int_int_opt((Conf *)a, key, secondary,
+                                                  &fa);
+                    int vb = conf_get_int_int_opt((Conf *)b, key, secondary,
+                                                  &fb);
+                    if (!fa && !fb)
+                        break;      /* 两侧都没有了，表到尾 */
+                    if (fa != fb || va != vb)
+                        return false;
+                }
+            }
             continue;
         }
         if (cn_is_connection_target(key))

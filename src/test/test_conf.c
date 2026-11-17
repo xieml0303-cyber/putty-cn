@@ -1596,6 +1596,76 @@ static void test_conf_equal(void)
 }
 
 /*
+ * cn: 整型子键表（算法优先顺序那几张列表）必须参与 conf_equal（2026-11-17）。
+ *
+ * 背景：这些键的 subkey_type 是 INT，而 conf_equal 原先对非
+ * STR→STR 的子键表一律 continue 跳过，等于完全不比较。后果是配置框
+ * 「算法优先级」里点上移/下移后，conf_equal 仍报「没变化」，保存按钮
+ * 一直灰着，改动也进不了改动清单。
+ *
+ * 这里对三张用户能手动排序的表逐个断言：交换前两项后必须判定为不等。
+ */
+static void test_conf_equal_int_subkey_lists(void)
+{
+    Conf *base = conf_new();
+    Conf *cur = conf_new();
+    do_defaults(NULL, base);
+
+    static const struct {
+        const char *what;
+        int key;
+        int len;
+    } cases[] = {
+        { "ssh_kexlist",       CONF_ssh_kexlist,       KEX_MAX },
+        { "ssh_hklist",        CONF_ssh_hklist,        HK_MAX },
+        { "ssh_cipherlist",    CONF_ssh_cipherlist,    CIPHER_MAX },
+    };
+
+    for (size_t i = 0; i < lenof(cases); i++) {
+        conf_copy_into(cur, base);
+
+        /* 未改动时必须仍然相等 */
+        if (!conf_equal(base, cur)) {
+            fprintf(stderr, "fail conf_equal(%s): untouched copy reported "
+                    "different\n", cases[i].what);
+            nfails++;
+        }
+
+        /* 交换前两项，模拟点一次「上移」 */
+        int v0 = conf_get_int_int(cur, cases[i].key, 0);
+        int v1 = conf_get_int_int(cur, cases[i].key, 1);
+        if (v0 == v1) {
+            /* 默认顺序前两项相同说明测试前提坏了，直接报 */
+            fprintf(stderr, "fail conf_equal(%s): first two entries are "
+                    "identical (%d), cannot test reorder\n",
+                    cases[i].what, v0);
+            nfails++;
+            continue;
+        }
+        conf_set_int_int(cur, cases[i].key, 0, v1);
+        conf_set_int_int(cur, cases[i].key, 1, v0);
+
+        if (conf_equal(base, cur)) {
+            fprintf(stderr, "fail conf_equal(%s): reorder not detected "
+                    "(Save button would stay grey)\n", cases[i].what);
+            nfails++;
+        }
+
+        /* 换回去应当恢复相等 —— 证明比较是对称的 */
+        conf_set_int_int(cur, cases[i].key, 0, v0);
+        conf_set_int_int(cur, cases[i].key, 1, v1);
+        if (!conf_equal(base, cur)) {
+            fprintf(stderr, "fail conf_equal(%s): restoring original order "
+                    "did not compare equal again\n", cases[i].what);
+            nfails++;
+        }
+    }
+
+    conf_free(base);
+    conf_free(cur);
+}
+
+/*
  * cn: 用户名与主机/端口/协议同属「连接目标」：conf_equal（dirty 门控）
  * 与 conf_describe_changes（改动清单）都必须忽略它。锁死这条语义，
  * 防后人把 CONF_username 从 cn_is_connection_target 清单里误删。
@@ -1641,6 +1711,7 @@ int main(void)
     test_changelist();
     test_mappings();
     test_conf_equal();
+    test_conf_equal_int_subkey_lists();
     test_username_is_connection_target();
     return nfails != 0;
 }
