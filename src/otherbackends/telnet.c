@@ -801,6 +801,22 @@ static void telnet_log(Plug *plug, Socket *s, PlugLogType type, SockAddr *addr,
 
         /* No local authentication phase in this protocol */
         seat_set_trust_status(telnet->seat, false);
+
+        /*
+         * cn: 通知界面层「会话正式开始」（2026-11-17）。
+         *
+         * Telnet 没有 SSH 那样的握手与认证阶段，此前不声明
+         * BACKEND_NOTIFIES_SESSION_START，于是窗口在 backend_init
+         * 返回后立刻把标题切成「（在线）」—— 而 backend_init 只表示
+         * 连接已发起，TCP 可能还没连上。目标不可达时就一路停在
+         * 「在线」，看着像连上了实际什么都没通。
+         *
+         * 改法：在 socket 真正连上（PLUGLOG_CONNECT_SUCCESS）这一刻
+         * 才发通知，窗口层据此把「正在连接...」切成「（在线）」。
+         * 与 SSH 行为对齐：连不上就一直显示「正在连接...」，失败后
+         * 由 cn_set_offline_title 切「（已离线）」。
+         */
+        seat_notify_session_started(telnet->seat);
     }
 }
 
@@ -1285,5 +1301,13 @@ const BackendVtable telnet_backend = {
     .displayname_tc = "Telnet",
     .displayname_lc = "Telnet", /* proper name, so capitalise it anyway */
     .protocol = PROT_TELNET,
+    /*
+     * cn: 声明会发 session_started 通知（2026-11-17）。
+     *
+     * 见 telnet_log 里 PLUGLOG_CONNECT_SUCCESS 分支：socket 真正连上
+     * 才发通知。窗口层据此才把标题从「正在连接...」切「（在线）」，
+     * 修掉「目标不可达也一进就显示在线」的问题。
+     */
+    .flags = BACKEND_NOTIFIES_SESSION_START,
     .default_port = 23,
 };
