@@ -257,6 +257,13 @@ static const struct { int key; const char *cn; } cn_option_names[] = {
     { CONF_x11_display, "X 显示位置" },
     { CONF_x11_forward, "启用 X11 转发" },
     { CONF_xterm_256_colour, "启用终端使用 xterm 256 色模式" },
+    /*
+     * cn: 三张算法优先顺序表的中文名（2026-11-17）。改动清单里点上移/
+     * 下移时按这个名字成组出现，例如「【主机密钥算法】 RSA → 上移」。
+     */
+    { CONF_ssh_kexlist,    "密钥交换算法" },
+    { CONF_ssh_hklist,     "主机密钥算法" },
+    { CONF_ssh_cipherlist, "加密算法" },
 };
 
 static const char *cn_option_display_name(size_t key)
@@ -265,6 +272,77 @@ static const char *cn_option_display_name(size_t key)
         if ((size_t)cn_option_names[i].key == key)
             return cn_option_names[i].cn;
     return conf_key_info[key].save_keyword;
+}
+
+/*
+ * cn: 算法优先顺序表的条目显示名（2026-11-17）。
+ *
+ * 这几张表存的是算法编号（KEX_* / HK_* / CIPHER_*），改动清单里若直接
+ * 印编号，用户根本看不懂「3 → 6」是什么意思。这里给每张表配一张
+ * 编号→名称的表，文字与配置框列表里显示的完全一致，读清单就能对上号。
+ *
+ * 注意 HK_WARN / KEX_WARN / CIPHER_WARN 是分界线伪项，编译时拼进列表但
+ * 界面显示为「-- 下面为警告选项 --」，照抄即可。
+ * GSSAPI 那张表不在其中：它的编号是平台相关的（ngsslibs 随平台变），
+ * 没有稳定的静态映射，仍然跳过。
+ */
+static const char *cn_kex_name(int v)
+{
+    switch (v) {
+      case KEX_WARN:              return "-- 下面为警告选项 --";
+      case KEX_DHGROUP1:          return "Diffie-Hellman group 1 (1024-bit)";
+      case KEX_DHGROUP14:         return "Diffie-Hellman group 14 (2048-bit)";
+      case KEX_DHGROUP15:         return "Diffie-Hellman group 15 (3072-bit)";
+      case KEX_DHGROUP16:         return "Diffie-Hellman group 16 (4096-bit)";
+      case KEX_DHGROUP17:         return "Diffie-Hellman group 17 (6144-bit)";
+      case KEX_DHGROUP18:         return "Diffie-Hellman group 18 (8192-bit)";
+      case KEX_DHGEX:             return "Diffie-Hellman 组交换";
+      case KEX_RSA:               return "基于 RSA 的密钥交换";
+      case KEX_ECDH:              return "ECDH 密钥交换";
+      case KEX_NTRU_HYBRID:       return "NTRU Prime / Curve25519 混合";
+      case KEX_MLKEM_25519_HYBRID:return "ML-KEM / Curve25519 混合";
+      case KEX_MLKEM_NIST_HYBRID: return "ML-KEM / NIST ECDH 混合";
+    }
+    return NULL;
+}
+
+static const char *cn_hk_name(int v)
+{
+    switch (v) {
+      case HK_WARN:    return "-- 下面为警告选项 --";
+      case HK_RSA:     return "RSA";
+      case HK_DSA:     return "DSA";
+      case HK_ECDSA:   return "ECDSA";
+      case HK_ED25519: return "Ed25519";
+      case HK_ED448:   return "Ed448";
+    }
+    return NULL;
+}
+
+static const char *cn_cipher_name(int v)
+{
+    switch (v) {
+      case CIPHER_WARN:     return "-- 下面为警告选项 --";
+      case CIPHER_3DES:     return "3DES";
+      case CIPHER_BLOWFISH: return "Blowfish";
+      case CIPHER_AES:      return "AES (SSH-2)";
+      case CIPHER_DES:      return "DES (SSH-2)";
+      case CIPHER_ARCFOUR:  return "Arcfour (SSH-2)";
+      case CIPHER_CHACHA20: return "ChaCha20-Poly1305";
+      case CIPHER_AESGCM:   return "AES-GCM";
+    }
+    return NULL;
+}
+
+/* 某张优先顺序表对应的取值名解析器；不认识的表返回 NULL。 */
+static const char *(*cn_preflist_name_fn(int key))(int)
+{
+    switch (key) {
+      case CONF_ssh_kexlist:    return cn_kex_name;
+      case CONF_ssh_hklist:     return cn_hk_name;
+      case CONF_ssh_cipherlist: return cn_cipher_name;
+    }
+    return NULL;
 }
 
 /*
@@ -747,6 +825,77 @@ static int cn_map_collect(CnChangeList *list, Conf *base, Conf *cur, int key)
 }
 
 /*
+ * cn: 收集「算法优先顺序」表的改动（2026-11-17 主人要求）。
+ *
+ * 用户在配置框里点「上移」/「下移」，效果是交换相邻两项。清单里如果
+ * 只写「顺序变了」毫无信息量，主人要的是逐条说清哪个算法挪了：
+ *
+ *     【主机密钥算法】 RSA → 上移
+ *     【主机密钥算法】 DSA → 下移
+ *
+ * 做法：遍历旧表每一项，在新表里查它现在的位置；位置变了就记一条。
+ * 点一次「上移」会产生两行 —— 被点的那项上移、被它挤下来的那项下移，
+ * 两行都列出来，读清单才知道到底动了什么。
+ *
+ * 不在映射表里的编号（例如平台相关的 GSSAPI 项）退回印数字，不丢信息。
+ */
+static int cn_preflist_collect(CnChangeList *list, Conf *base, Conf *cur,
+                               int key, int maxmemb)
+{
+    const char *(*namefn)(int) = cn_preflist_name_fn(key);
+    if (!namefn || maxmemb <= 0)
+        return 0;
+
+    int n = 0;
+    int *a = snewn(maxmemb, int);
+    int *b = snewn(maxmemb, int);
+    int i;
+
+    for (i = 0; i < maxmemb; i++) {
+        bool fa = false, fb = false;
+        a[i] = conf_get_int_int_opt(base, key, i, &fa);
+        b[i] = conf_get_int_int_opt(cur, key, i, &fb);
+        if (!fa) a[i] = -1;            /* -1 = 该位置没有项 */
+        if (!fb) b[i] = -1;
+    }
+
+    /*
+     * 遍历旧表每一项，看它在新表里挪到了哪儿，位置变了就记一条。
+     *
+     * 这个写法比「找第一处差异再修区间」直白得多，也天然正确：
+     * 单次上移会让两项各变一次位置（被点的上移、被挤的下移），
+     * 连点多次或整段拖动也只是每项各记一条，不会漏、不会重复。
+     *
+     * 方向：新位置 < 旧位置 = 上移，> 就是下移。
+     */
+    for (i = 0; i < maxmemb; i++) {
+        if (a[i] == -1)
+            continue;                  /* 旧表这一位本来就没东西 */
+
+        int j;
+        for (j = 0; j < maxmemb; j++)
+            if (b[j] == a[i])
+                break;
+        if (j >= maxmemb || j == i)
+            continue;                  /* 没挪动，或被移出列表 */
+
+        const char *nm = namefn(a[i]);
+        char nbuf[32];
+        if (!nm) {
+            snprintf(nbuf, sizeof(nbuf), "#%d", a[i]);
+            nm = nbuf;
+        }
+        cn_change_add(list, cn_option_display_name(key), nm,
+                      j < i ? "上移" : "下移", CN_CHG_OTHER);
+        n++;
+    }
+
+    sfree(a);
+    sfree(b);
+    return n;
+}
+
+/*
  * cn: Compare two configurations field by field over conf_key_info.
  * Skips options that are never persisted (not_saved) and the
  * connection targets. Returns true if identical.
@@ -905,6 +1054,28 @@ CnChangeList *conf_describe_changes_struct(const Conf *baseline,
             if (info->subkey_type == CONF_TYPE_STR &&
                 info->value_type == CONF_TYPE_STR)
                 cn_map_collect(list, (Conf *)baseline, (Conf *)current, key);
+            /*
+             * cn: 算法优先顺序表逐条列出「谁上移/下移了」（2026-11-17）。
+             *
+             * 这几张表的子键是「位置序号」、值是「算法编号」，用户点上移
+             * 就是把两个相邻算法对调。直接印编号没有任何可读性，交给
+             * cn_preflist_collect 翻译成
+             *     【主机密钥算法】 RSA → 上移
+             * 这种形式。长度上限按 conf_key_info 里各表自己的枚举总数取：
+             * KEX_MAX / HK_MAX / CIPHER_MAX 都带 WARN 伪项，正好覆盖。
+             */
+            if (info->subkey_type == CONF_TYPE_INT &&
+                info->value_type == CONF_TYPE_INT) {
+                int maxmemb = 0;
+                switch (key) {
+                  case CONF_ssh_kexlist:    maxmemb = KEX_MAX; break;
+                  case CONF_ssh_hklist:     maxmemb = HK_MAX; break;
+                  case CONF_ssh_cipherlist: maxmemb = CIPHER_MAX; break;
+                }
+                if (maxmemb > 0)
+                    cn_preflist_collect(list, (Conf *)baseline,
+                                        (Conf *)current, key, maxmemb);
+            }
             continue;
         }
         if (cn_is_connection_target(key))

@@ -1501,6 +1501,120 @@ static void check_map_change(const char *what,
     conf_free(cur);
 }
 
+/*
+ * cn: 算法优先顺序的上下移必须在改动清单里逐条写明（2026-11-17 主人要求）。
+ *
+ * 期望效果：对某条算法点「上移」，清单出现「【主机密钥算法】 XXX → 上移」。
+ * 这里直接构造「交换相邻两项」的配置差异来验证，格式逐字锁死。
+ */
+static void test_preflist_move_listed(void)
+{
+    Conf *base = conf_new();
+    Conf *cur = conf_new();
+    do_defaults(NULL, base);
+
+    /* ---- 用例 1：主机密钥表，把第 3 项（ECDSA）上移 ---- */
+    conf_copy_into(cur, base);
+
+    /* 找到默认顺序里 ECDSA 的位置，以及它前面一项 */
+    int pos = -1, i;
+    for (i = 0; i < HK_MAX; i++)
+        if (conf_get_int_int(cur, CONF_ssh_hklist, i) == HK_ECDSA) {
+            pos = i;
+            break;
+        }
+    if (pos <= 0) {
+        fprintf(stderr, "fail preflist: cannot find ECDSA in default order "
+                "(pos=%d)\n", pos);
+        nfails++;
+    } else {
+        int prev = conf_get_int_int(cur, CONF_ssh_hklist, pos - 1);
+        conf_set_int_int(cur, CONF_ssh_hklist, pos - 1, HK_ECDSA);
+        conf_set_int_int(cur, CONF_ssh_hklist, pos, prev);
+
+        char *got = conf_describe_changes(base, cur);
+        /* 向上交换后：ECDSA 上移，被换下来那项下移 */
+        const char *prevname = NULL;
+        switch (prev) {
+          case HK_RSA: prevname = "RSA"; break;
+          case HK_DSA: prevname = "DSA"; break;
+          case HK_ED25519: prevname = "Ed25519"; break;
+          case HK_ED448: prevname = "Ed448"; break;
+        }
+        if (!prevname) {
+            fprintf(stderr, "fail preflist: unknown prev alg %d\n", prev);
+            nfails++;
+        } else {
+            char expect[256];
+            snprintf(expect, sizeof(expect),
+                     "【主机密钥算法】 %s → 下移\r\n"
+                     "【主机密钥算法】 ECDSA → 上移\r\n", prevname);
+            if (strcmp(got, expect) != 0) {
+                fprintf(stderr, "fail preflist(hk move up):\n"
+                        "  got:    <<%s>>\n  expect: <<%s>>\n", got, expect);
+                nfails++;
+            }
+        }
+        sfree(got);
+    }
+
+    /* ---- 用例 3：连点两次上移，每项各记一条，不重复不漏 ---- */
+    conf_copy_into(cur, base);
+    for (int t = 0; t < 2; t++) {
+        int pos = -1, k;
+        for (k = 0; k < HK_MAX; k++)
+            if (conf_get_int_int(cur, CONF_ssh_hklist, k) == HK_DSA) {
+                pos = k;
+                break;
+            }
+        if (pos <= 0)
+            break;
+        int prev = conf_get_int_int(cur, CONF_ssh_hklist, pos - 1);
+        conf_set_int_int(cur, CONF_ssh_hklist, pos - 1, HK_DSA);
+        conf_set_int_int(cur, CONF_ssh_hklist, pos, prev);
+    }
+    {
+        char *got2 = conf_describe_changes(base, cur);
+        /* 默认顺序 ed25519,ed448,ecdsa,dsa,rsa：
+         * DSA 从第 4 位连升两位到第 2 位，Ed448 与 ECDSA 各被挤下一位，
+         * 所以清单应恰有 3 行、DSA 记「上移」、另两项记「下移」。 */
+        int lines = 0, has_dsa_up = 0, dsa_lines = 0;
+        for (const char *q = got2; *q; ) {
+            const char *nl = strstr(q, "\r\n");
+            size_t len = nl ? (size_t)(nl - q) : strlen(q);
+            if (len) {
+                lines++;
+                if (strstr(q, "DSA") && strstr(q, "上移") && len < 80)
+                    has_dsa_up = 1;
+                if (strncmp(q, "【主机密钥算法】 DSA", strlen("【主机密钥算法】 DSA")) == 0)
+                    dsa_lines++;
+            }
+            if (!nl) break;
+            q = nl + 2;
+        }
+        if (lines != 3 || !has_dsa_up || dsa_lines != 1) {
+            fprintf(stderr, "fail preflist(multi move): lines=%d "
+                    "dsa_up=%d dsa_lines=%d\n  got: <<%s>>\n",
+                    lines, has_dsa_up, dsa_lines, got2);
+            nfails++;
+        }
+        sfree(got2);
+    }
+
+    /* ---- 用例 2：未改动时必须仍然是「无可见改动」 ---- */
+    conf_copy_into(cur, base);
+    char *none = conf_describe_changes(base, cur);
+    if (strcmp(none, "(无可见改动)") != 0) {
+        fprintf(stderr, "fail preflist: untouched config reported <<%s>>\n",
+                none);
+        nfails++;
+    }
+    sfree(none);
+
+    conf_free(base);
+    conf_free(cur);
+}
+
 static void cl_pf_add(Conf *c)
 { conf_set_str_str(c, CONF_portfwd, "L8080", "localhost:80"); }
 static void cl_pf_two(Conf *c)
@@ -1712,6 +1826,7 @@ int main(void)
     test_mappings();
     test_conf_equal();
     test_conf_equal_int_subkey_lists();
+    test_preflist_move_listed();
     test_username_is_connection_target();
     return nfails != 0;
 }
