@@ -8807,9 +8807,9 @@ static bool cn_find_xfer_menu_item(HWND parent, RECT *out)
 }
 
 /*
- * 配置框路径的小转圈锚点：找「PuTTY 配置」对话框里文字含「文件传输」
- * 的按钮。就地打开时配置框还开着，一定找得到；独立启动（无配置框）
- * 返回 false，小转圈自动省略。
+ * 配置框路径的小转圈锚点：找配置框（类名 PuTTYConfigBox）里文字含
+ * 「文件传输」的按钮。就地打开时配置框还开着，一定找得到；独立启动
+ * （无配置框）返回 false，小转圈自动省略。
  */
 static BOOL CALLBACK cn_find_xfer_button_child(HWND hwnd, LPARAM lp)
 {
@@ -8826,12 +8826,19 @@ static BOOL CALLBACK cn_find_xfer_button_child(HWND hwnd, LPARAM lp)
 static bool cn_find_config_xfer_button(RECT *out)
 {
     HWND dlg = NULL;
-    wchar_t title[128];
+    wchar_t cls[64], title[128];
 
     /*
-     * 枚举本进程可见顶层窗口，标题含 PuTTY 的就是配置框。不按类名
-     * 卡：配置框是自绘窗口（类名 PuTTYConfigBox），不是标准 #32770，
-     * 按标准对话框类找永远扑空 —— 第一版就栽在这。
+     * 枚举本进程可见顶层窗口，按类名 PuTTYConfigBox 认配置框。
+     *
+     * 原先按标题含「PuTTY」认，2026-11-17 配置框标题改成
+     * version.h 的 TEXTVER（cn9.0.001）之后，标题里再也没有
+     * 「PuTTY」字样，那条判据会永久失效、小转圈锚点静默消失。
+     * 类名由 dialog.c 的 ShinyDialogBox 固定传入，不随文案变，
+     * 是更稳的判据。
+     *
+     * 注意类名本身要按宽字符比：配置框是自绘窗口，不是标准
+     * #32770，按标准对话框类找必然扑空。
      */
     for (HWND w = GetTopWindow(NULL); w; w = GetNextWindow(w, GW_HWNDNEXT)) {
         DWORD pid = 0;
@@ -8841,8 +8848,8 @@ static bool cn_find_config_xfer_button(RECT *out)
         GetWindowThreadProcessId(w, &pid);
         if (pid != GetCurrentProcessId())
             continue;
-        if (GetWindowTextW(w, title, (int)lenof(title)) &&
-            wcsstr(title, L"PuTTY")) {
+        if (GetClassNameW(w, cls, (int)lenof(cls)) &&
+            !wcscmp(cls, L"PuTTYConfigBox")) {
             dlg = w;
             break;
         }

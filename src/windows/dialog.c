@@ -16,6 +16,8 @@
 #include "storage.h"
 #include "dialog.h"
 #include "licence.h"
+/* cn: 取 TEXTVER 拼配置窗口标题（见 do_config 里 wintitle 赋值处）。 */
+#include "version.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -1620,7 +1622,18 @@ bool do_config(Conf *conf)
     setup_config_box(pds->ctrlbox, false, 0, 0);
     win_setup_config_box(pds->ctrlbox, &pds->dp->hwnd, has_help(), false, 0);
 
-    pds->dp->wintitle = dupprintf("%s 配置", appname);
+    /*
+     * cn: 配置窗口标题在「PuTTY 配置」之后追加版本号（2026-11-17 主人要求）。
+     *
+     * 原为固定串「PuTTY 配置」，看不出手里跑的是哪一版，反馈问题时
+     * 没法确认版本。这里保留原标题，后缀拼上 version.h 的 TEXTVER
+     * （cn9.0.001），变成「PuTTY 配置 cn9.0.001」，随版本号自动更新。
+     *
+     * 注意这里才是真正生效的地方：rc 模板里 IDD_MAINBOX 的 CAPTION
+     * 同样改成了带版本号的形态，但 wintitle 非空时 dlg 会用它覆盖
+     * 标题（见本文件 wintitle 的应用处），两处必须保持一致。
+     */
+    pds->dp->wintitle = dupprintf("%s 配置（%s）", appname, TEXTVER);
     pds->dp->data = conf;
 
     dlg_auto_set_fixed_pitch_flag(pds->dp);

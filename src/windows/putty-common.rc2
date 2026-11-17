@@ -26,9 +26,24 @@ BEGIN
 END
 
 /* Accelerators used: aco */
+/*
+ * cn: 配置窗口标题在「PuTTY 配置」之后追加版本号（2026-11-17 主人要求）。
+ *
+ * 原为固定串「PuTTY 配置」，看不出手里跑的是哪一版，反馈问题时
+ * 无法确认版本。保留原标题，后缀拼上 version.h 的 TEXTVER
+ * （cn9.0.001），随版本号自动更新。
+ *
+ * 注意 include 位置：version.rc2（其中 include 了 version.h）在
+ * 本文件靠后的第 118 行才被引入，那时对话框模板早已解析完，所以
+ * 必须在这里单独 include 一次 version.h，宏才可用。
+ *
+ * 真正生效的是 dialog.c 里 do_config 的 wintitle 赋值（它会覆盖
+ * 本模板的 CAPTION），两处必须保持一致。
+ */
+#include "version.h"
 IDD_MAINBOX DIALOG DISCARDABLE 0, 0, 300, 252
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "PuTTY 配置"
+CAPTION "PuTTY 配置（" TEXTVER "）"
 FONT 8, "MS Shell Dlg"
 CLASS "PuTTYConfigBox"
 BEGIN
