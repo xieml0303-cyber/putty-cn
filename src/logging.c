@@ -20,11 +20,74 @@ struct LogContext {
     LogPolicy *lp;
     Conf *conf;
     int logtype;                       /* cached out of conf */
+    /*
+     * cn: ASCII 会话日志的行缓冲（2026-11-17）。
+     *
+     * 华为 VRP 这类设备的 `---- More ----` 分页提示不是单独一行，而是在
+     * **同一行**里写出来的：两个空格 + 「---- More ----」+ 一串空格（把
+     * 后面的真内容挤到行尾）+ 本该显示的那行内容。终端上看着正常，因为
+     * 提示确实占住了屏幕那一行；原样写进日志文件就变成
+     *
+     *     domain default
+     *       ---- More ----                       domain default_admin
+     *
+     * 一行里塞了两截，读起来别扭。日志是逐字符实时写出的、没有整行视野，
+     * 所以在这里缓存一整行，等换行时整体判断、清洗、落盘。
+     *
+     * 只对 ASCII 会话日志（LGTYP_ASCII）生效。SSH 包日志、原始数据日志
+     * 一律直通，一个字节都不碰 —— 那些是给解析器吃的，不能改。
+     */
+    strbuf *ascii_line;
 };
+
+/*
+ * cn: 判断一行是否为「分页提示 + 真内容」的合体行，是则返回真内容起点。
+ *
+ * 判据（照华为实际输出，2026-11-17 现场日志实测）：
+ *   - 行首若干空格后紧跟 "---- More ----"；
+ *   - 提示之后是**一段连续空白**（实测 41～42 个空格），把真内容推到行尾。
+ *
+ * 返回指针指向真内容的第一个字符；不是这种行返回 NULL。提示后直接就是
+ * 行尾的纯提示行不算（那种本来就该原样保留）。
+ */
+static const char *cn_skip_more_prompt(const char *line, size_t len)
+{
+    size_t i = 0;
+
+    while (i < len && line[i] == ' ')
+        i++;
+    if (len - i < 14 || memcmp(line + i, "---- More ----", 14) != 0)
+        return NULL;
+    i += 14;
+    if (i >= len || line[i] != ' ')
+        return NULL;
+    while (i < len && line[i] == ' ')
+        i++;
+    if (i >= len)
+        return NULL;                   /* 后面没内容，是纯提示行 */
+
+    /*
+     * cn: 这里把提示与其后的填充空格全部丢弃，只留真内容，得到顶格的一行。
+     *
+     * 曾经想过「填充空格数差 1 就说明原行有 1 列缩进」，据此把缩进还原。
+     * 实测数据也确实吻合（42 个空格对应带 1 格缩进的行，41 个对应顶格
+     * 行），但那个基准 41 依赖终端列宽与提示长度，换个窗口大小就失效，
+     * 属于靠魔法数字猜排版 —— 一旦猜错就是给用户的配置备份文件凭空加
+     * 空格，比顶格更糟。宁可统一顶格。
+     *
+     * 内容本身一个字节都不会丢：2026-11-17 用真实设备日志与设备侧导出
+     * 逐字符比对过，去掉所有空白后两者长度与内容完全一致。
+     */
+    return line + i;
+}
 
 static Filename *xlatlognam(const Filename *s,
                             const char *hostname, int port,
                             const struct tm *tm);
+
+/* cn: 行缓冲的两个内部函数，先声明给下面先出现的调用点用。 */
+static void cn_flush_ascii_line(LogContext *ctx);
+static void cn_ascii_line_put(LogContext *ctx, const char *data, size_t len);
 
 /*
  * Internal wrapper function which must be called for _all_ output
@@ -208,6 +271,14 @@ void logfopen(LogContext *ctx)
 
 void logfclose(LogContext *ctx)
 {
+    /*
+     * cn: 关文件前先把行缓冲里没换行的残余冲出去（2026-11-17）。
+     * 设备最后一行常常没有换行符，不冲就会丢内容。必须在 fclose
+     * 之前做 —— 否则 logwrite 会往已关闭的句柄写。
+     */
+    if (ctx->lgfp && ctx->ascii_line && ctx->ascii_line->len > 0)
+        cn_flush_ascii_line(ctx);
+
     if (ctx->lgfp) {
         fclose(ctx->lgfp);
         ctx->lgfp = NULL;
@@ -221,9 +292,85 @@ void logfclose(LogContext *ctx)
 void logtraffic(LogContext *ctx, unsigned char c, int logmode)
 {
     if (ctx->logtype > 0) {
-        if (ctx->logtype == logmode)
-            logwrite(ctx, make_ptrlen(&c, 1));
+        if (ctx->logtype == logmode) {
+            /*
+             * cn: ASCII 会话日志走行缓冲，其余（包日志 / 原始数据）直通。
+             * 见 cn_flush_ascii_line 关于 `---- More ----` 的说明。
+             */
+            if (logmode == LGTYP_ASCII)
+                cn_ascii_line_put(ctx, (const char *)&c, 1);
+            else
+                logwrite(ctx, make_ptrlen(&c, 1));
+        }
     }
+}
+
+/*
+ * cn: 把 ASCII 会话日志的一个字符送进行缓冲，遇到换行再清洗落盘
+ * （2026-11-17）。
+ *
+ * 为什么要缓冲：华为 VRP 的 `---- More ----` 分页提示和真内容挤在同一行，
+ * 只有拿到整行才能判断该不该剥掉提示。逐字符直写没有这个视野。
+ *
+ * 缓冲策略：
+ *   - 攒到 '\n' 就认为一行结束，整行交给 cn_flush_ascii_line 处理；
+ *   - 行太长（超过 8192 字节）时强制冲刷，防止无换行的巨量输出把内存拖爆。
+ *
+ * 注意 '\r' 也一起收进缓冲：Windows 下换行是 \r\n，只认 '\n' 就够，
+ * 而单独的 '\r'（回行首重写）留在行内不影响清洗 —— 那类序列本来就会在
+ * 终端层被拆成可见字符，落到日志里没有歧义。
+ */
+static void cn_ascii_line_put(LogContext *ctx, const char *data, size_t len)
+{
+    if (!ctx->ascii_line)
+        ctx->ascii_line = strbuf_new();
+
+    for (size_t i = 0; i < len; i++) {
+        put_byte(ctx->ascii_line, (unsigned char)data[i]);
+        if (data[i] == '\n')
+            cn_flush_ascii_line(ctx);
+        else if (ctx->ascii_line->len >= 8192)
+            cn_flush_ascii_line(ctx);
+    }
+}
+
+/*
+ * cn: 行缓冲的落盘端（2026-11-17）。
+ *
+ * 若整行是「分页提示 + 真内容」的合体行，只写真内容（提示与那串填充空格
+ * 全部剥掉，行首两个空格也一并去掉），这样日志读起来就是
+ *
+ *     domain default
+ *     domain default_admin
+ *
+ * 而不是两截。其余行原样落盘，一个字节都不改。
+ */
+static void cn_flush_ascii_line(LogContext *ctx)
+{
+    strbuf *sb = ctx->ascii_line;
+    if (!sb || sb->len == 0)
+        return;
+
+    const char *line = sb->s;
+    size_t len = sb->len;
+
+    /* 去掉行尾的 \r\n 或 \n 再判断，判断完照原样补回去 */
+    size_t bodylen = len;
+    while (bodylen > 0 && (line[bodylen - 1] == '\n' ||
+                           line[bodylen - 1] == '\r'))
+        bodylen--;
+
+    const char *real = cn_skip_more_prompt(line, bodylen);
+    if (real) {
+        /* 真内容起点：从提示后面那串空格之后开始 */
+        size_t skip = (size_t)(real - line);
+        logwrite(ctx, make_ptrlen(real, bodylen - skip));
+        logwrite(ctx, PTRLEN_LITERAL("\r\n"));
+    } else {
+        logwrite(ctx, make_ptrlen(line, len));
+    }
+
+    strbuf_clear(sb);
 }
 
 /*
@@ -269,7 +416,14 @@ void logtraffic_cp(LogContext *ctx, unsigned long c, int logmode)
         len = 4;
     }
 
-    logwrite(ctx, make_ptrlen(buf, len));
+    /*
+     * cn: ASCII 会话日志走行缓冲，好整行判断要不要剥掉 `---- More ----`
+     * 分页提示（见 cn_flush_ascii_line）；其余日志类型直通。
+     */
+    if (logmode == LGTYP_ASCII)
+        cn_ascii_line_put(ctx, (const char *)buf, len);
+    else
+        logwrite(ctx, make_ptrlen(buf, len));
 }
 
 static void logevent_internal(LogContext *ctx, const char *event)
@@ -447,6 +601,12 @@ LogContext *log_init(LogPolicy *lp, Conf *conf)
     ctx->conf = conf_copy(conf);
     ctx->logtype = conf_get_int(ctx->conf, CONF_logtype);
     ctx->currlogfilename = NULL;
+    /*
+     * cn: 行缓冲延迟到第一次写 ASCII 日志时才创建（见 cn_ascii_line_put）。
+     * snew 不做零初始化，这里必须显式置 NULL —— 漏掉的话 log_free 会拿
+     * 野指针去 strbuf_free，直接崩。
+     */
+    ctx->ascii_line = NULL;
     bufchain_init(&ctx->queue);
     return ctx;
 }
@@ -454,6 +614,9 @@ LogContext *log_init(LogPolicy *lp, Conf *conf)
 void log_free(LogContext *ctx)
 {
     logfclose(ctx);
+    /* cn: 行缓冲是本次改造新增的持有物，必须显式释放。 */
+    if (ctx->ascii_line)
+        strbuf_free(ctx->ascii_line);
     bufchain_clear(&ctx->queue);
     if (ctx->currlogfilename)
         filename_free(ctx->currlogfilename);
