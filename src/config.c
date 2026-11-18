@@ -3994,7 +3994,7 @@ void setup_config_box(struct controlbox *b, bool midsession,
      */
     s = ctrl_getset(b, "会话", "savedsessions",
                     midsession ? "保存当前会话设置" :
-                    "已保存的会话（载入／保存／删除）");
+                    "已保存的会话");
     ctrl_columns(s, 2, 75, 25);
     ssd->listbox = ctrl_listbox(s, NULL, NO_SHORTCUT,
                                 HELPCTX(session_saved),
