@@ -9,6 +9,15 @@ wchar_t *decode_utf8_to_wide_string(const char *s)
     wchar_t *ws = NULL;
     size_t wlen = 0, wsize = 0;
 
+    /*
+     * cn: 空指针直接返回 NULL，不进下面的 ptrlen_from_asciz（内含 strlen）。
+     * 调用方 get_reg_sz 拿到 NULL 后会原样传给 RegQueryValueExW，
+     * 那里 NULL 值名表示"读注册表默认值"，正是改造前 ANSI 接口的语义。
+     * 此前缺这一判断，find_chm_from_installation 传 NULL leaf 时会崩在 strlen。
+     */
+    if (!s)
+        return NULL;
+
     BinarySource src[1];
     BinarySource_BARE_INIT_PL(src, ptrlen_from_asciz(s));
 
