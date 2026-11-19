@@ -2432,6 +2432,15 @@ static LRESULT CALLBACK cn_inline_wndproc(HWND hwnd, UINT msg,
     CnInlineEdit *ie = (CnInlineEdit *)GetProp(hwnd, "cn_inline");
 
     switch (msg) {
+      case WM_SETCURSOR:
+        /*
+         * cn: 编辑框内显示 I 型光标（对齐资源管理器重命名）。
+         * 父配置框的窗口类注册的是 IDC_ARROW，编辑框默认过程的
+         * WM_SETCURSOR 会被它盖成箭头；这里显式设回 I 型。
+         */
+        SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_IBEAM));
+        return TRUE;
+
       case WM_GETDLGCODE:
         /* 见上：不让对话框过程把回车当成默认按钮。 */
         return DLGC_WANTALLKEYS;
@@ -2465,6 +2474,24 @@ static LRESULT CALLBACK cn_inline_wndproc(HWND hwnd, UINT msg,
     if (ie && ie->oldproc)
         return CallWindowProcW(ie->oldproc, hwnd, msg, wparam, lparam);
     return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+/*
+ * cn: 重命名时选中文本的初始范围（对齐资源管理器 F2）。
+ * 资源管理器对「主名.扩展名」只选主名、扩展名不选；点号在开头或
+ * 后面没内容（如 ".bashrc"）则整串全选。会话显示名多是主机名，
+ * 这条规则同样适用：xieml0303.me 选 xieml0303，中文名没有点号全选。
+ */
+static void cn_inline_select_initial(HWND edit, const wchar_t *text)
+{
+    const wchar_t *dot = NULL, *p;
+    for (p = text; *p; p++)
+        if (*p == L'.')
+            dot = p;
+    if (dot && dot != text && dot[1])
+        SendMessageW(edit, EM_SETSEL, 0, (LPARAM)(dot - text));
+    else
+        SendMessageW(edit, EM_SETSEL, 0, -1);
 }
 
 bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
@@ -2575,8 +2602,14 @@ bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
     ie.oldproc = (WNDPROC)SetWindowLongPtrW(edit, GWLP_WNDPROC,
                                             (LONG_PTR)cn_inline_wndproc);
 
-    /* 全选：改名时一个字符都不用先删。 */
-    SendMessageW(edit, EM_SETSEL, 0, -1);
+    /* 智能全选：有扩展名只选主名，否则全选（对齐资源管理器 F2）。 */
+    {
+        int wlen = GetWindowTextLengthW(edit);
+        wchar_t *wcur = snewn(wlen + 1, wchar_t);
+        GetWindowTextW(edit, wcur, wlen + 1);
+        cn_inline_select_initial(edit, wcur);
+        sfree(wcur);
+    }
     SetFocus(edit);
 
     /*

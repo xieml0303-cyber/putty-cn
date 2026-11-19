@@ -2281,6 +2281,58 @@ static void cn_new_folder(struct sessionsaver_data *ssd, dlgparam *dlg)
  * 目录只做一级，所以「移入」的子菜单里不会出现目录下的目录；删除目录
  * 只清会话的归属、不删会话本身，因此不弹二次确认。
  */
+/*
+ * cn: 对指定行执行「重命名」（目录名或会话显示名）。
+ * 右键菜单和 F2 快捷键共用同一套逻辑，保证两种入口行为一致。
+ */
+static void cn_rename_row(struct sessionsaver_data *ssd, dlgparam *dlg,
+                          HWND hwnd, int row)
+{
+    int id = (int)SendMessage(hwnd, LB_GETITEMDATA, row, 0);
+
+    if (CN_IS_FOLDER_ID(id)) {
+        int fidx = CN_FOLDER_OF_ID(id);
+        char name[CN_FOLDER_NAME_MAX];
+        if (fidx < 0 || fidx >= ssd->nfolders)
+            return;
+        snprintf(name, sizeof(name), "%s", ssd->folders[fidx]);
+        if (cn_inline_edit(hwnd, row, name, sizeof(name))) {
+            if (!name[0]) {
+                del_recent_folder(ssd->folders[fidx]);
+            } else if (strcmp(name, ssd->folders[fidx]) &&
+                       rename_recent_folder(ssd->folders[fidx], name)) {
+                /* 正待在这个目录里改名时同步 cur_folder，否则重建会踢回根层。 */
+                if (!strcmp(ssd->cur_folder, ssd->folders[fidx]))
+                    snprintf(ssd->cur_folder, sizeof(ssd->cur_folder),
+                             "%s", name);
+            }
+        }
+        refresh_history(ssd, dlg, CN_NO_SELECT);
+        return;
+    }
+
+    if (id < 0 || id >= ssd->nhistory)
+        return;
+    {
+        /*
+         * 改的只是显示名：host / port / username 一个都不动，双击回填
+         * 和真正连过去的地址保持原样。留空即恢复显示真实主机名。
+         */
+        char name[CN_FOLDER_NAME_MAX];
+        const char *cur = ssd->history[id].label;
+        snprintf(name, sizeof(name), "%s",
+                 (cur && cur[0]) ? cur : ssd->history[id].host);
+        if (cn_inline_edit(hwnd, row, name, sizeof(name))) {
+            /* 含分列符的名字会把列表画乱，宁可整条忽略。 */
+            if (!strpbrk(name, "\t\r\n"))
+                set_recent_conn_label(ssd->history[id].host,
+                                      ssd->history[id].port,
+                                      ssd->history[id].username, name);
+        }
+        refresh_history(ssd, dlg, id);
+    }
+}
+
 static void cn_show_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
                               HWND hwnd, int sx, int sy, int row)
 {
@@ -2301,24 +2353,7 @@ static void cn_show_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
                      ssd->folders[fidx]);
             refresh_history(ssd, dlg, CN_PARENT_ID);
         } else if (cmd == CN_SESS_MENU_RENAME) {
-            char name[CN_FOLDER_NAME_MAX];
-            snprintf(name, sizeof(name), "%s", ssd->folders[fidx]);
-            if (cn_inline_edit(cn_list_hwnd(ssd, dlg), row,
-                               name, sizeof(name))) {
-                if (!name[0]) {
-                    del_recent_folder(ssd->folders[fidx]);
-                } else if (strcmp(name, ssd->folders[fidx]) &&
-                           rename_recent_folder(ssd->folders[fidx], name)) {
-                    /*
-                     * 正待在这个目录里改名时，cur_folder 里存的还是旧名，
-                     * 重建会把它当成「目录已不存在」踢回根层。同步跟上。
-                     */
-                    if (!strcmp(ssd->cur_folder, ssd->folders[fidx]))
-                        snprintf(ssd->cur_folder,
-                                 sizeof(ssd->cur_folder), "%s", name);
-                }
-            }
-            refresh_history(ssd, dlg, CN_NO_SELECT);
+            cn_rename_row(ssd, dlg, hwnd, row);
         } else if (cmd == CN_SESS_MENU_DELETE) {
             del_recent_folder(ssd->folders[fidx]);
             refresh_history(ssd, dlg, CN_NO_SELECT);
@@ -2334,23 +2369,7 @@ static void cn_show_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
                                ssd->history[id].folder[0],
                                ssd->folders, ssd->nfolders);
     if (cmd == CN_SESS_MENU_RENAME) {
-        /*
-         * 改的只是显示名：host / port / username 一个都不动，双击回填
-         * 和真正连过去的地址保持原样。留空即恢复显示真实主机名。
-         */
-        char name[CN_FOLDER_NAME_MAX];
-        const char *cur = ssd->history[id].label;
-        snprintf(name, sizeof(name), "%s",
-                 (cur && cur[0]) ? cur : ssd->history[id].host);
-        if (cn_inline_edit(cn_list_hwnd(ssd, dlg), row,
-                           name, sizeof(name))) {
-            /* 含分列符的名字会把列表画乱，宁可整条忽略。 */
-            if (!strpbrk(name, "\t\r\n"))
-                set_recent_conn_label(ssd->history[id].host,
-                                      ssd->history[id].port,
-                                      ssd->history[id].username, name);
-        }
-        refresh_history(ssd, dlg, id);
+        cn_rename_row(ssd, dlg, hwnd, row);
     } else if (cmd == CN_SESS_MENU_MOVE_OUT) {
         set_recent_conn_folder(ssd->history[id].host,
                                ssd->history[id].port,
@@ -2398,6 +2417,18 @@ static LRESULT CALLBACK cn_list_wndproc(HWND hwnd, UINT msg,
             cn_show_list_menu(ssd, dlg, hwnd, pt.x, pt.y, row);
             return 0;
         }
+    }
+
+    /*
+     * cn: F2 触发就地重命名（对齐资源管理器）。
+     * 取当前选中行；没有选中就什么都不做。拦下消息，不让对话框把它
+     * 当成快捷键处理。
+     */
+    if (ssd && dlg && msg == WM_KEYDOWN && wparam == VK_F2) {
+        int row = (int)SendMessage(hwnd, LB_GETCURSEL, 0, 0);
+        if (row >= 0)
+            cn_rename_row(ssd, dlg, hwnd, row);
+        return 0;
     }
 
     /*
