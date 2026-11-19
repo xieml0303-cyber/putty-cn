@@ -1906,6 +1906,7 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
                                     dlgparam *dlg, Conf *conf)
 {
     bool ssh = conf_get_int(conf, CONF_protocol) == PROT_SSH;
+    bool serial = conf_get_int(conf, CONF_protocol) == PROT_SERIAL;
     bool filled = session_page_inputs_filled(conf);
     /*
      * cn: 两个按钮的门控故意不同。
@@ -2029,20 +2030,34 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
      * 主机名/端口是 combobox：图标挂在 combo 顶层（贴到最右侧箭头区），
      * EM_SETMARGINS 发给内部 Edit。用户名是纯 Edit，两者都是它自己。
      * ctx 传整数标记，回调里据此清对应的 Conf。
+     *
+     * 串口模式下这两个框变成「串口(N)」「波特率(P)」选择器，不需要清除
+     * 按钮 —— 串口/波特率从列表选，没有清空语义。切到串口时移除，切回
+     * SSH/Telnet 时再装回。
      */
     if (ssd->hostbox && dlg_get_ctrl_base_id(dlg, ssd->hostbox) >= 0) {
         HWND cmb = cn_combo_hwnd(dlg, ssd->hostbox);
-        HWND hedit = cn_combo_inner_edit(dlg, ssd->hostbox);
-        if (cmb)
-            cn_clear_button_sync(cmb, hedit, false, cn_session_clear_field,
-                                 NULL, (void *)(INT_PTR)CN_CLEAR_HOST);
+        if (cmb) {
+            if (serial) {
+                cn_edit_clear_remove(cmb);
+            } else {
+                HWND hedit = cn_combo_inner_edit(dlg, ssd->hostbox);
+                cn_clear_button_sync(cmb, hedit, false, cn_session_clear_field,
+                                     NULL, (void *)(INT_PTR)CN_CLEAR_HOST);
+            }
+        }
     }
     if (ssd->portbox && dlg_get_ctrl_base_id(dlg, ssd->portbox) >= 0) {
         HWND cmb = cn_combo_hwnd(dlg, ssd->portbox);
-        HWND pedit = cn_combo_inner_edit(dlg, ssd->portbox);
-        if (cmb)
-            cn_clear_button_sync(cmb, pedit, false, cn_session_clear_field,
-                                 NULL, (void *)(INT_PTR)CN_CLEAR_PORT);
+        if (cmb) {
+            if (serial) {
+                cn_edit_clear_remove(cmb);
+            } else {
+                HWND pedit = cn_combo_inner_edit(dlg, ssd->portbox);
+                cn_clear_button_sync(cmb, pedit, false, cn_session_clear_field,
+                                     NULL, (void *)(INT_PTR)CN_CLEAR_PORT);
+            }
+        }
     }
     if (ssd->userbox && dlg_get_ctrl_base_id(dlg, ssd->userbox) >= 0) {
         HWND uedit = dlg_ctrl_get_hwnd(dlg, ssd->userbox);

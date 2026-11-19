@@ -569,13 +569,15 @@ void cn_passbox_icons_sync(HWND passbox,
 
 void cn_edit_clear_remove(HWND icon_parent)
 {
-    HWND eye, clr;
+    HWND eye, clr, textedit;
 
     if (!icon_parent || !IsWindow(icon_parent))
         return;
 
     eye = (HWND)GetPropW(icon_parent, CN_PASSBOX_EYE);
     clr = (HWND)GetPropW(icon_parent, CN_PASSBOX_CLR);
+    /* cn: 装图标时记下的文本控件；移除后要把它的右边距还回去。 */
+    textedit = (HWND)GetPropW(icon_parent, CN_ICON_TEXTEDIT);
 
     if (GetPropW(icon_parent, CN_PASSBOX_SUBCLASS)) {
         RemoveWindowSubclass(icon_parent, cn_passbox_subproc, CN_PASSBOX_SUB_ID);
@@ -593,4 +595,12 @@ void cn_edit_clear_remove(HWND icon_parent)
         DestroyWindow(eye);
     if (clr && IsWindow(clr))
         DestroyWindow(clr);
+
+    /*
+     * cn: 恢复右边距为 0。串口模式下 host/port 框切换成「串口/波特率」
+     * 后不需要清除按钮，图标拿掉，文字区也不该再留那截空白。
+     */
+    if (textedit && IsWindow(textedit))
+        SendMessageW(textedit, EM_SETMARGINS, EC_RIGHTMARGIN,
+                     (LPARAM)MAKELONG(0, 0));
 }

@@ -33,7 +33,6 @@ typedef void (*cn_clear_fn)(HWND edit, void *ctx);
 void cn_clear_button_sync(HWND icon_parent, HWND text_edit, bool with_eye,
                           cn_clear_fn on_clear, cn_passbox_eye_fn eyetoggle,
                           void *ctx);
-void cn_edit_clear_remove(HWND icon_parent);
 
 /*
  * 给 passbox 装上两个图标；已装过就只重新定位（切页回来控件是新的，
