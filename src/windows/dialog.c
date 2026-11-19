@@ -2608,21 +2608,27 @@ bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
             break;
         }
         /*
-         * cn: 光标在编辑框内移动时强制设 I 型（对齐资源管理器）。
-         * 上次只在窗口过程的 WM_SETCURSOR 里设，实测没生效 ——
-         * 本循环用 GetMessage 抓全线程消息，鼠标移动时 EDIT 收到的是
-         * WM_MOUSEMOVE，而它的默认过程不会主动刷光标，父对话框类的
-         * 箭头光标就一直盖着。在这里按实际鼠标事件设，才能可靠生效。
+         * cn: 拦截所有 WM_SETCURSOR 强制 I 型光标（2026-11-19）。
+         *
+         * 三轮返工的根因（已用独立诊断程序 cursor_diag2 实测）：
+         * 鼠标在编辑框上时，WM_SETCURSOR 会**同时**发给编辑框和父对话框。
+         * 之前只在编辑框子类里设 I 型，父对话框的 DefWindowProc 随后
+         * 用它的窗口类光标（IDC_ARROW）又盖回箭头 —— 三次都栽在这里。
+         *
+         * 正解：在消息循环层拦下所有 WM_SETCURSOR（不管 hwnd 是谁），
+         * 只要鼠标屏幕坐标落在编辑框内，就设 I 型并吃掉消息，
+         * 父窗口再也拿不到这条消息，无法重设箭头。
+         * 用屏幕坐标（GetWindowRect）判断，客户坐标曾判断失败。
          */
-        if (msg.hwnd == edit && msg.message == WM_MOUSEMOVE) {
+        if (msg.message == WM_SETCURSOR) {
             POINT pt;
+            RECT wr;
             GetCursorPos(&pt);
-            ScreenToClient(edit, &pt);
-            {
-                RECT rc;
-                GetClientRect(edit, &rc);
-                if (PtInRect(&rc, pt))
-                    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_IBEAM));
+            GetWindowRect(edit, &wr);
+            if (pt.x >= wr.left && pt.x < wr.right &&
+                pt.y >= wr.top && pt.y < wr.bottom) {
+                SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_IBEAM));
+                continue;   /* 不 Dispatch：父窗收不到，无法盖回箭头 */
             }
         }
         TranslateMessage(&msg);
