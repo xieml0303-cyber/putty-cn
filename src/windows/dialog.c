@@ -627,7 +627,18 @@ static BOOL CALLBACK cn_redraw_icon_enum(HWND hwnd, LPARAM lp)
     wchar_t cls[64];
     (void)lp;
     GetClassNameW(hwnd, cls, 64);
-    if (lstrcmpW(cls, L"CnPassIconBtn") == 0)
+    /*
+     * 图标和内部 Edit 都要重绘。
+     *
+     * 主机名/端口是 combobox，文字存在它的内部 Edit 子窗口里；combo
+     * 顶层为了不让自身重绘盖掉图标而带了 WS_CLIPCHILDREN。切页在
+     * WM_SETREDRAW=false 下销毁重建控件，内部 Edit 那次的 WM_PAINT 被吞，
+     * 之后 combo 重绘又因 WS_CLIPCHILDREN 跳过它 —— 结果整个编辑区停在
+     * 灰底，连里面的值都不显示（用户名/密码是纯 Edit，不嵌在这种父窗口
+     * 里，所以没事）。这里连同 Edit 一起同步重画。
+     */
+    if (lstrcmpW(cls, L"CnPassIconBtn") == 0 ||
+        lstrcmpW(cls, L"Edit") == 0)
         RedrawWindow(hwnd, NULL, NULL,
                      RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
     return TRUE;
