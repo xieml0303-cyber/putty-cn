@@ -24,12 +24,25 @@
 #define HOST_BOX_TITLE "主机名称（或 IP 地址）(N)"
 #define PORT_BOX_TITLE "端口(P)"
 
+/* cn: 列表重建时「别恢复选中」的哨兵（原定义在中部，过滤函数要先用到）。 */
+#define CN_NO_SELECT        (0x7fffffff)
+
 /*
  * cn: 会话页的按钮可用状态跟着主机名 / 端口 / 协议走，而这三个
  * 设置在主机名框、端口框、协议单选里都可能被改。这三处 handler
  * 定义在本文件靠前，按钮那套逻辑在靠后，先声明一下。
  */
 static void cn_session_buttons_changed(dlgparam *dlg, Conf *conf);
+/* cn: 会话历史过滤匹配函数（定义见下方）。 */
+struct recent_conn;
+static bool cn_recent_matches(const struct recent_conn *rc,
+                              const char *filter);
+/* cn: 会话历史刷新（定义见下方，主机名 handler 要用）。 */
+struct sessionsaver_data;
+static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
+                            int want_id);
+/* cn: 由主机名框内容更新会话历史过滤（定义见下方）。 */
+static void cn_filter_history_from_host(dlgparam *dlg, Conf *conf);
 
 void conf_radiobutton_handler(dlgcontrol *ctrl, dlgparam *dlg,
                               void *data, int event)
@@ -584,6 +597,9 @@ static void config_host_handler(dlgcontrol *ctrl, dlgparam *dlg,
             sfree(cn_session_logfile_request);
             cn_session_logfile_request = cn_log_path_for_runtime(conf);
         }
+
+        /* cn: 用户改了主机名 —— 以当前框内容过滤会话历史。 */
+        cn_filter_history_from_host(dlg, conf);
     }
 }
 
@@ -679,6 +695,8 @@ static void config_port_handler(dlgcontrol *ctrl, dlgparam *dlg,
 
         /* cn: 端口变了，会话页按钮的可用状态要跟着重算。 */
         cn_session_buttons_changed(dlg, conf);
+        /* cn: 用户改了端口 —— 以当前主机名框内容过滤会话历史。 */
+        cn_filter_history_from_host(dlg, conf);
     }
 }
 
@@ -714,6 +732,8 @@ static void config_user_handler(dlgcontrol *ctrl, dlgparam *dlg,
         sfree(field);
         /* cn: 用户名填了，按钮的可用状态要重算。 */
         cn_session_buttons_changed(dlg, conf);
+        /* cn: 用户改了用户名 —— 以当前主机名框内容过滤会话历史。 */
+        cn_filter_history_from_host(dlg, conf);
     }
 }
 
@@ -782,6 +802,8 @@ static void config_pass_handler(dlgcontrol *ctrl, dlgparam *dlg,
         smemclr(s, strlen(s));
         sfree(s);
         cn_session_buttons_changed(dlg, (Conf *)data);
+        /* cn: 用户改了凭据 —— 以当前主机名框内容过滤会话历史。 */
+        cn_filter_history_from_host(dlg, (Conf *)data);
     }
 }
 
@@ -804,6 +826,21 @@ struct hostport {
  * 配置框是模态且进程内单实例，不需要考虑并发。
  */
 static struct sessionsaver_data *cn_session_ssd;
+
+/*
+ * cn: 会话历史自动回填期间为 true。
+ * 回填是程序行为，不该激活搜索过滤；四个输入框 handler 用它挡掉联动。
+ * 用户名/凭据是纯 Edit，WM_SETTEXT 回填也会发 EN_CHANGE，没有这道闸门
+ * 就会误判成"用户改了"而触发筛选。
+ */
+static bool cn_history_refilling;
+
+/*
+ * cn: 由当前主机名输入框内容更新过滤词并刷新会话历史。
+ * 四个输入框（主机/端口/用户名/凭据）由用户改动后都调它 —— 过滤词
+ * 始终是主机名框里那一刻显示的值。
+ */
+static void cn_filter_history_from_host(dlgparam *dlg, Conf *conf);
 
 static bool session_page_inputs_filled(Conf *conf);
 static void set_button_muted(dlgparam *dlg, dlgcontrol *ctrl, bool muted);
@@ -1612,6 +1649,12 @@ struct sessionsaver_data {
     char **folders;
     int nfolders;
     /*
+     * cn: 会话历史过滤词（主机名输入框的内容）。
+     * NULL 或空串表示不过滤；非空时 refresh_history 只列 host / label
+     * 含该子串的会话，目录行显示其内命中的条目数。
+     */
+    char *cn_filter;
+    /*
      * cn: 当前「进入」了哪个目录，空串表示停在根层。
      *
      * 这是导航状态而不是持久化状态：关掉配置框就回根层，跟资源管理器
@@ -1631,7 +1674,37 @@ static void sessionsaver_data_free(void *ssdv)
         cn_session_ssd = NULL;
     free_recent_conns(ssd->history, ssd->nhistory);
     free_recent_folders(ssd->folders, ssd->nfolders);
+    sfree(ssd->cn_filter);
     sfree(ssd);
+}
+
+/*
+ * cn: 由当前主机名输入框内容更新过滤词并刷新会话历史（实现）。
+ * 四个输入框由用户改动后都调它；程序回填期间由 cn_history_refilling
+ * 挡掉，避免选中历史条目反而激活筛选。
+ */
+static void cn_filter_history_from_host(dlgparam *dlg, Conf *conf)
+{
+    if (cn_history_refilling || !cn_session_ssd)
+        return;
+
+    sfree(cn_session_ssd->cn_filter);
+    cn_session_ssd->cn_filter = NULL;
+
+    /* 串口模式下主机名框是串口选择器，不做历史过滤。 */
+    if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL) {
+        refresh_history(cn_session_ssd, dlg, CN_NO_SELECT);
+        return;
+    }
+
+    if (cn_session_ssd->hostbox) {
+        char *typed = dlg_editbox_get(cn_session_ssd->hostbox, dlg);
+        if (typed && *typed)
+            cn_session_ssd->cn_filter = typed;
+        else
+            sfree(typed);
+    }
+    refresh_history(cn_session_ssd, dlg, CN_NO_SELECT);
 }
 
 /*
@@ -2090,7 +2163,6 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
  * 专门认它的双击和删除逻辑会处理它。
  */
 #define CN_PARENT_ID        (-1)
-#define CN_NO_SELECT        (0x7fffffff) /* 「别恢复选中」的哨兵 */
 
 /*
  * cn: listbox 是 ANSI 控件，但本程序的 manifest 声明了
@@ -2113,7 +2185,8 @@ static char *recent_folder_row_text(struct sessionsaver_data *ssd, int f)
 
     for (i = 0; i < ssd->nhistory; i++)
         if (ssd->history[i].folder &&
-            !strcmp(ssd->history[i].folder, ssd->folders[f]))
+            !strcmp(ssd->history[i].folder, ssd->folders[f]) &&
+            cn_recent_matches(&ssd->history[i], ssd->cn_filter))
             n++;
 
     if (n > 0)
@@ -2224,6 +2297,9 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
             if (!ssd->history[i].folder ||
                 strcmp(ssd->history[i].folder, ssd->cur_folder))
                 continue;
+            /* cn: 过滤词生效时只列匹配的会话。 */
+            if (!cn_recent_matches(&ssd->history[i], ssd->cn_filter))
+                continue;
             text = recent_entry_text(&ssd->history[i]);
             dlg_listbox_addwithid(ssd->listbox, dlg, text, i);
             if (i == keep && sel_row < 0)
@@ -2234,6 +2310,18 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
     } else {
         /* 根层视图：目录行在前，未归类会话在后。 */
         for (f = 0; f < ssd->nfolders; f++) {
+            int n_in = 0;
+            if (ssd->cn_filter && *ssd->cn_filter) {
+                /* 过滤词生效：目录内无命中条目的整个目录行不显示。 */
+                int k;
+                for (k = 0; k < ssd->nhistory; k++)
+                    if (ssd->history[k].folder &&
+                        !strcmp(ssd->history[k].folder, ssd->folders[f]) &&
+                        cn_recent_matches(&ssd->history[k], ssd->cn_filter))
+                        n_in++;
+                if (n_in == 0)
+                    continue;
+            }
             text = recent_folder_row_text(ssd, f);
             dlg_listbox_addwithid(ssd->listbox, dlg, text, CN_FOLDER_ID(f));
             if (CN_FOLDER_ID(f) == keep && sel_row < 0)
@@ -2249,6 +2337,9 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
         for (i = 0; i < ssd->nhistory; i++) {
             if (cn_folder_index(ssd, ssd->history[i].folder) >= 0)
                 continue;
+            /* cn: 过滤词生效时只列匹配的会话。 */
+            if (!cn_recent_matches(&ssd->history[i], ssd->cn_filter))
+                continue;
             text = recent_entry_text(&ssd->history[i]);
             dlg_listbox_addwithid(ssd->listbox, dlg, text, i);
             if (i == keep && sel_row < 0)
@@ -2262,6 +2353,44 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
 
     if (sel_row >= 0)
         dlg_listbox_select(ssd->listbox, dlg, sel_row);
+}
+
+/*
+ * cn: 会话历史过滤 —— 主机名输入框的内容作为子串，匹配条目的真实
+ * host 或显示别名 label（两者任一命中即可）。端口不参与。
+ *
+ * 用大小写不敏感匹配：host 是域名时用户输入大小写都可能。
+ * 过滤词为 NULL / 空串时一律命中（不过滤）。
+ */
+static bool cn_recent_matches(const struct recent_conn *rc,
+                              const char *filter)
+{
+    const char *fields[2];
+    int i;
+
+    if (!filter || !*filter)
+        return true;
+    fields[0] = rc->host;
+    fields[1] = (rc->label && rc->label[0]) ? rc->label : NULL;
+    for (i = 0; i < 2; i++) {
+        const char *s;
+        if (!fields[i] || !*fields[i])
+            continue;
+        /* ASCII 大小写不敏感子串匹配；中文按 UTF-8 字节直接匹配。 */
+        for (s = fields[i]; *s; s++) {
+            const char *p = s, *q = filter;
+            while (*p && *q) {
+                char a = *p, b = *q;
+                if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+                if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+                if (a != b) break;
+                p++; q++;
+            }
+            if (!*q)
+                return true;
+        }
+    }
+    return false;
 }
 
 /*
@@ -2675,6 +2804,14 @@ static void select_history_entry(struct sessionsaver_data *ssd,
     if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL)
         return;
 
+    /*
+     * cn: 回填全程屏蔽会话历史过滤联动 —— 选中历史条目是程序行为，
+     * 不是用户改了输入框，不该激活筛选（否则刚选中的会话会被自己回填
+     * 的完整 IP 过滤掉）。用户名/凭据是纯 Edit，WM_SETTEXT 会发
+     * EN_CHANGE，必须靠这道闸门挡住。
+     */
+    cn_history_refilling = true;
+
     if (i >= 0 && ssd->hostbox) {
         int id = dlg_listbox_getid(ssd->listbox, dlg, i);
         if (id >= 0 && id < ssd->nhistory) {
@@ -2739,6 +2876,7 @@ static void select_history_entry(struct sessionsaver_data *ssd,
             cn_session_buttons_changed(dlg, conf);
         }
     }
+    cn_history_refilling = false;
 }
 
 /*
