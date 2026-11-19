@@ -2556,15 +2556,15 @@ static void select_history_entry(struct sessionsaver_data *ssd,
             /* 这是程序回填，不是用户清空，别把记录里的密码当垃圾删了。 */
             cn_password_cleared_by_user = false;
             /*
-             * cn: 「记录日志」回填。旧条目 logging 0 = 未记录，按不勾选
-             * 处理 —— 与协议相反，这里不做「保持当前」：日志是每次连接
-             * 现决定的意愿，条目里没记就是当时没开，不能因为这轮手动勾过
-             * 就顺延给别的会话。
+             * cn: 「记录日志」默认关闭（2026-11-19 主人定）。
              *
-             * 必须排在上面 host/port 回填之后：cn_log_path_for_runtime
-             * 按 Conf 里的目标生成文件名，早一步就会算成上一个主机。
+             * 以前这里按 rc->logging 回填勾选，导致"这次勾过日志"被记住，
+             * 下次加载历史会话时又自动勾上。日志本就是每次连接现决定的
+             * 一次性意愿，不该跨连接延续 —— 现在一律不回填、不勾选。
+             * 传 false 让 cn_set_log_request_from_history 清空意图槽位即可；
+             * 位置仍须排在 host/port 回填之后（保持调用顺序不变）。
              */
-            cn_set_log_request_from_history(conf, rc->logging > 0);
+            cn_set_log_request_from_history(conf, false);
             if (ssd->logbutton && dlg_get_ctrl_base_id(dlg, ssd->logbutton) >= 0)
                 dlg_checkbox_set(ssd->logbutton, dlg,
                                  cn_session_logtype_request != 0);

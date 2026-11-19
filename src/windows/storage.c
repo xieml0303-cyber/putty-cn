@@ -1171,10 +1171,14 @@ void add_recent_conn(const char *host, int port, const char *username,
      */
     newlist[j].protocol = (protocol > 0) ? protocol : 0;
     /*
-     * cn: 「记录日志」同理，以本次连接为准 —— 这次没勾就存 0（不写值），
-     * 这次勾了就存 1。调用方不知道（比如命令行启动）传 0，即回到不记录。
+     * cn: 「记录日志」不再持久化（2026-11-19 主人定：默认关闭）。
+     * 日志是每次连接现决定的一次性意愿，此前把它存进历史条目，
+     * 导致下次加载会话时又自动勾上。这里一律写 0 —— put_recent_conns
+     * 见 logging<=0 就不会写 %d.logging 值，旧条目里的残留也会被覆盖清零。
+     * 参数 logging 保留是为了不动调用方签名，语义上忽略它。
      */
-    newlist[j].logging = (logging > 0) ? 1 : 0;
+    (void)logging;
+    newlist[j].logging = 0;
     newlist[j].username = dupstr(user);
     newlist[j].folder = dupstr(inherited);
     newlist[j].label = dupstr(inherited_label);
@@ -1194,7 +1198,7 @@ void add_recent_conn(const char *host, int port, const char *username,
         newlist[j].host = dupstr(old[i].host);
         newlist[j].port = old[i].port;
         newlist[j].protocol = old[i].protocol;
-        newlist[j].logging = old[i].logging;
+        newlist[j].logging = 0;  /* cn: 记录日志不再持久化，旧值不继承 */
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);
@@ -1226,7 +1230,7 @@ void del_recent_conn(const char *host, int port, const char *username)
          * 就漏过，2026-11-16 随日志开关一起补齐。
          */
         newlist[j].protocol = old[i].protocol;
-        newlist[j].logging = old[i].logging;
+        newlist[j].logging = 0;  /* cn: 记录日志不再持久化，旧值不继承 */
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);
