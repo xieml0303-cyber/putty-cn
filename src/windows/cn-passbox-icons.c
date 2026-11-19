@@ -31,9 +31,27 @@
 #define CN_ICON_HOT     L"cn_pass_hot"
 #define CN_ICON_TRACK   L"cn_pass_track"
 
+/*
+ * cn: 挂在图标父窗口上，指向真正存文本的控件。
+ * 纯 Edit 时就是它自己；combobox 时图标挂在 combo 顶层（好贴到最右），
+ * 文本控件是它的内部 Edit（EM_SETMARGINS 要发给它）。
+ */
+#define CN_ICON_TEXTEDIT L"cn_icon_textedit"
+
 /* 挂在密码框上的属性：两个图标的窗口句柄 */
 #define CN_PASSBOX_EYE  L"cn_passbox_eye"
 #define CN_PASSBOX_CLR  L"cn_passbox_clr"
+
+/*
+ * cn: 挂在 Edit（图标 owner）上的回调。
+ *
+ * 早先只有密码框一个，回调存全局静态就够。现在主机名/端口/用户名三
+ * 个输入框都要装清除按钮，回调必须按 Edit 分开存 —— 否则点哪个框
+ * 都会跑去清密码。
+ */
+#define CN_EDIT_ONCLEAR L"cn_edit_onclear"
+#define CN_EDIT_EYEFN   L"cn_edit_eyefn"
+#define CN_EDIT_CTX     L"cn_edit_ctx"
 
 /* 挂在密码框上的属性：是否已经装过尺寸变化的子类 */
 #define CN_PASSBOX_SUBCLASS L"cn_passbox_sub"
@@ -44,12 +62,6 @@ enum { CN_KIND_CLEAR = 1, CN_KIND_EYE = 2 };
 /* 诊断面包屑，定义在 cn-crash-trace.c；这里只为定位临时声明。 */
 extern void cn_trace(const char *fmt, ...);
 
-/*
- * 回调只有一份：配置框里只可能有一个密码框，全局静态足够，
- * 省得为每个图标窗口单独分配一块钩子内存。
- */
-static cn_passbox_eye_fn cn_eye_fn;
-static void *cn_eye_ctx;
 static bool cn_icon_class_ready;
 
 static void cn_icon_layout(HWND passbox);
@@ -156,11 +168,12 @@ static void cn_icon_paint(HWND hwnd)
     EndPaint(hwnd, &ps);
 }
 
-/* 点击后的动作：清空口令，或切明文/掩码。 */
+/* 点击后的动作：调挂在输入框上的回调，具体清空/切明文由调用方决定。 */
 static void cn_icon_activate(HWND hwnd)
 {
     int kind = (int)(INT_PTR)GetPropW(hwnd, CN_ICON_KIND);
     HWND owner = (HWND)GetPropW(hwnd, CN_ICON_OWNER);
+    void *ctx;
 
     cn_trace("PB activate kind=%d owner=%p", kind, (void *)owner);
 
@@ -169,17 +182,17 @@ static void cn_icon_activate(HWND hwnd)
 
     /* 点完把焦点还给输入框，光标留在原处。 */
     SetFocus(owner);
+    ctx = GetPropW(owner, CN_EDIT_CTX);
 
     if (kind == CN_KIND_CLEAR) {
-        SetWindowTextW(owner, L"");
-        cn_trace("PB clear: len now=%d", GetWindowTextLengthW(owner));
-        SendMessageW(GetParent(owner), WM_COMMAND,
-                     MAKEWPARAM(GetDlgCtrlID(owner), EN_CHANGE),
-                     (LPARAM)owner);
-        cn_trace("PB clear: len after notify=%d", GetWindowTextLengthW(owner));
+        cn_clear_fn on_clear = (cn_clear_fn)GetPropW(owner, CN_EDIT_ONCLEAR);
+        if (on_clear)
+            on_clear(owner, ctx);
     } else {
-        if (cn_eye_fn)
-            cn_eye_fn(cn_eye_ctx);
+        cn_passbox_eye_fn eyefn =
+            (cn_passbox_eye_fn)GetPropW(owner, CN_EDIT_EYEFN);
+        if (eyefn)
+            eyefn(ctx);
         /* 切换后斜杠的有无变了，重画一次。 */
         InvalidateRect(hwnd, NULL, FALSE);
     }
@@ -286,22 +299,36 @@ static LRESULT CALLBACK cn_passbox_subproc(HWND hwnd, UINT msg,
 }
 
 /*
- * 摆位：图标靠 Edit 客户区右侧竖排居中，两个图标之间留 1px。
- * 尺寸跟着 Edit 高度走，这样不同 DPI / 不同字体下都不会错位。
+ * 摆位：图标靠父窗口客户区右侧竖排居中，尺寸跟着高度走。
+ *
+ * 纯 Edit：父窗口就是文本控件，叉贴它右缘。
+ * combobox：父窗口是 combo 顶层，叉贴 combo 最右侧 —— 那里网络模式下
+ * 是盖掉箭头后的空白区，主人要求叉就在框的最右。串口模式箭头真显示时
+ * 退回箭头左侧，不挡下拉。
  */
-static void cn_icon_layout(HWND passbox)
+static void cn_icon_layout(HWND parent)
 {
     RECT rc;
-    HWND eye, clr;
-    int h, sz, y, right, margin, gap;
+    HWND eye, clr, textedit;
+    int h, sz, y, x_clr, margin, gap;
+    bool combo;
 
-    if (!passbox || !IsWindow(passbox))
+    if (!parent || !IsWindow(parent))
         return;
 
-    eye = (HWND)GetPropW(passbox, CN_PASSBOX_EYE);
-    clr = (HWND)GetPropW(passbox, CN_PASSBOX_CLR);
+    eye = (HWND)GetPropW(parent, CN_PASSBOX_EYE);
+    clr = (HWND)GetPropW(parent, CN_PASSBOX_CLR);
+    if (eye && !IsWindow(eye))
+        eye = NULL;
+    if (clr && !IsWindow(clr))
+        clr = NULL;
 
-    GetClientRect(passbox, &rc);
+    textedit = (HWND)GetPropW(parent, CN_ICON_TEXTEDIT);
+    if (!textedit || !IsWindow(textedit))
+        textedit = parent;
+    combo = (textedit != parent);
+
+    GetClientRect(parent, &rc);
     h = rc.bottom - rc.top;
 
     /*
@@ -318,111 +345,183 @@ static void cn_icon_layout(HWND passbox)
     /* 两颗之间留 8px，别挤在一起看着像一个怪图标。 */
     gap = 8;
 
-    y = rc.top + (h - sz) / 2;
-    right = rc.right - 4;
-
-    if (eye && IsWindow(eye))
-        MoveWindow(eye, right - sz, y, sz, sz, TRUE);
-    if (clr && IsWindow(clr))
-        MoveWindow(clr, right - sz * 2 - gap, y, sz, sz, TRUE);
+    y = (h - sz) / 2;
 
     /*
-     * 右边距让出两个图标的宽度加空隙，文字到那儿就折，不会钻到图标
-     * 底下被盖住。EM_SETMARGINS 只报 EC_RIGHTMARGIN，左边距保持默认。
+     * 默认贴父窗口最右，留 4px 呼吸。
+     * combo 且下拉列表非空（串口模式，箭头还活着）时，叉退到箭头区左沿
+     * 的外侧，别把真在显示的箭头挡了。CB_GETCOUNT 是纯查询，不会触发
+     * dialog.c 里那个防递归坑。
      */
-    margin = sz * 2 + gap + 8;
-    SendMessageW(passbox, EM_SETMARGINS, EC_RIGHTMARGIN,
+    x_clr = rc.right - sz - 4;
+    if (combo && SendMessageW(parent, CB_GETCOUNT, 0, 0) > 0) {
+        COMBOBOXINFO cbi;
+        memset(&cbi, 0, sizeof(cbi));
+        cbi.cbSize = sizeof(cbi);
+        if (GetComboBoxInfo(parent, &cbi))
+            x_clr = cbi.rcButton.left - sz - 2;
+    }
+
+    /* 眼睛永远贴最右，叉在它左边（密码框两颗都在同一个 Edit 里）。 */
+    if (eye)
+        MoveWindow(eye, rc.right - sz - 4, y, sz, sz, TRUE);
+    if (clr)
+        MoveWindow(clr, x_clr - (eye ? sz + gap : 0), y, sz, sz, TRUE);
+
+    /*
+     * 右边距让出实际图标占用的宽度加空隙，文字到那儿就折，不会钻到
+     * 图标底下被盖住。EM_SETMARGINS 只报 EC_RIGHTMARGIN，左边距保持默认。
+     * combo 要发给内部 Edit（父窗口收不到），纯 Edit 发给自身。
+     */
+    margin = sz + 8;                       /* 最右那颗 */
+    if (eye && clr)
+        margin = sz * 2 + gap + 8;         /* 两颗都装 */
+    SendMessageW(textedit, EM_SETMARGINS, EC_RIGHTMARGIN,
                  (LPARAM)MAKELONG(0, margin));
 
-    cn_trace("PB layout client=%dx%d sz=%d eye=%d..%d",
-             rc.right - rc.left, h, sz, right - sz, right);
+    cn_trace("PB layout client=%dx%d sz=%d clr=%d..%d combo=%d",
+             rc.right - rc.left, h, sz, x_clr, x_clr + sz, (int)combo);
 }
 
-void cn_passbox_icons_sync(HWND passbox,
-                           cn_passbox_eye_fn eyetoggle, void *ctx)
+/*
+ * 密码框默认清空动作：清 Edit 文本 + 补发 EN_CHANGE。
+ *
+ * 记忆里那条坑还成立：SetWindowTextW 不发 EN_CHANGE，而
+ * config_pass_handler 靠它同步 cmdline 口令槽位。不清空后手动补一条，
+ * 就会拿旧口令去登录。
+ *
+ * 主机名/端口/用户名三个框不能用这个默认动作 —— 前两个是 combobox，
+ * 要的是 CBN_EDITCHANGE 且端口空串不清 Conf；所以它们各自传自己的
+ * on_clear 回调进来。
+ */
+static void cn_passbox_default_clear(HWND edit, void *ctx)
+{
+    (void)ctx;
+    SetWindowTextW(edit, L"");
+    SendMessageW(GetParent(edit), WM_COMMAND,
+                 MAKEWPARAM(GetDlgCtrlID(edit), EN_CHANGE), (LPARAM)edit);
+}
+
+/*
+ * 通用：装清除按钮（可选眼睛）。
+ *
+ * icon_parent：图标挂靠的父窗口。纯 Edit 时就是文本控件本身；combobox
+ *   时传 combo 顶层 —— 这样叉能贴到 combo 最右侧的箭头区。
+ * text_edit：真正存文本的控件，EM_SETMARGINS 发给它让出右边距。
+ *   纯 Edit 时与 icon_parent 相同；combobox 时是内部 Edit。
+ *
+ * 回调/上下文挂在 icon_parent 上（图标是它的子窗口，activate 时按 owner
+ * 取回调）。同一父窗口反复 sync 只建一次图标，只更新回调和布局。
+ */
+void cn_clear_button_sync(HWND icon_parent, HWND text_edit, bool with_eye,
+                          cn_clear_fn on_clear, cn_passbox_eye_fn eyetoggle,
+                          void *ctx)
 {
     HWND eye, clr;
     LONG_PTR style;
 
-    if (!passbox || !IsWindow(passbox))
+    if (!icon_parent || !IsWindow(icon_parent))
         return;
+    if (!text_edit || !IsWindow(text_edit))
+        text_edit = icon_parent;
 
     cn_icon_ensure_class();
 
-    cn_eye_fn = eyetoggle;
-    cn_eye_ctx = ctx;
+    /* 记下文本控件，布局时才知道 EM_SETMARGINS 发给谁。 */
+    SetPropW(icon_parent, CN_ICON_TEXTEDIT, (HANDLE)text_edit);
+
+    /* 回调按父窗口分开挂；每次 sync 都刷新，切页重建后指向新控件。 */
+    if (on_clear)
+        SetPropW(icon_parent, CN_EDIT_ONCLEAR, (HANDLE)on_clear);
+    if (eyetoggle)
+        SetPropW(icon_parent, CN_EDIT_EYEFN, (HANDLE)eyetoggle);
+    if (ctx)
+        SetPropW(icon_parent, CN_EDIT_CTX, ctx);
 
     /*
-     * 坑 1：系统 Edit 类不带 WS_CLIPCHILDREN，父窗口重绘会盖掉子窗口。
-     * 补上，并用 SWP_FRAMECHANGED 让新样式立刻生效。
+     * 坑 1：系统 Edit / ComboBox 类不带 WS_CLIPCHILDREN，父窗口重绘会
+     * 盖掉子窗口。补上，并用 SWP_FRAMECHANGED 让新样式立刻生效。
      */
-    style = GetWindowLongPtrW(passbox, GWL_STYLE);
+    style = GetWindowLongPtrW(icon_parent, GWL_STYLE);
     if (!(style & WS_CLIPCHILDREN)) {
-        SetWindowLongPtrW(passbox, GWL_STYLE, style | WS_CLIPCHILDREN);
-        SetWindowPos(passbox, NULL, 0, 0, 0, 0,
+        SetWindowLongPtrW(icon_parent, GWL_STYLE, style | WS_CLIPCHILDREN);
+        SetWindowPos(icon_parent, NULL, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                      SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
-    eye = (HWND)GetPropW(passbox, CN_PASSBOX_EYE);
-    if (eye && !IsWindow(eye))
-        eye = NULL;
-    if (!eye) {
-        eye = CreateWindowExW(0, CN_ICON_CLASS, L"", WS_CHILD | WS_VISIBLE,
-                              0, 0, 10, 10, passbox, NULL,
-                              GetModuleHandleW(NULL), NULL);
-        if (eye) {
-            SetPropW(eye, CN_ICON_KIND, (HANDLE)(INT_PTR)CN_KIND_EYE);
-            SetPropW(eye, CN_ICON_OWNER, (HANDLE)passbox);
-            SetPropW(passbox, CN_PASSBOX_EYE, (HANDLE)eye);
-        }
-    }
-
-    clr = (HWND)GetPropW(passbox, CN_PASSBOX_CLR);
+    /* 叉：任何输入框都装，挂在 icon_parent 上。 */
+    clr = (HWND)GetPropW(icon_parent, CN_PASSBOX_CLR);
     if (clr && !IsWindow(clr))
         clr = NULL;
     if (!clr) {
         clr = CreateWindowExW(0, CN_ICON_CLASS, L"", WS_CHILD | WS_VISIBLE,
-                              0, 0, 10, 10, passbox, NULL,
+                              0, 0, 10, 10, icon_parent, NULL,
                               GetModuleHandleW(NULL), NULL);
         if (clr) {
             SetPropW(clr, CN_ICON_KIND, (HANDLE)(INT_PTR)CN_KIND_CLEAR);
-            SetPropW(clr, CN_ICON_OWNER, (HANDLE)passbox);
-            SetPropW(passbox, CN_PASSBOX_CLR, (HANDLE)clr);
+            SetPropW(clr, CN_ICON_OWNER, (HANDLE)icon_parent);
+            SetPropW(icon_parent, CN_PASSBOX_CLR, (HANDLE)clr);
+        }
+    }
+
+    /* 眼睛：只有密码框装，同样挂在 icon_parent 上。 */
+    eye = (HWND)GetPropW(icon_parent, CN_PASSBOX_EYE);
+    if (eye && !IsWindow(eye))
+        eye = NULL;
+    if (with_eye && !eye) {
+        eye = CreateWindowExW(0, CN_ICON_CLASS, L"", WS_CHILD | WS_VISIBLE,
+                              0, 0, 10, 10, icon_parent, NULL,
+                              GetModuleHandleW(NULL), NULL);
+        if (eye) {
+            SetPropW(eye, CN_ICON_KIND, (HANDLE)(INT_PTR)CN_KIND_EYE);
+            SetPropW(eye, CN_ICON_OWNER, (HANDLE)icon_parent);
+            SetPropW(icon_parent, CN_PASSBOX_EYE, (HANDLE)eye);
         }
     }
 
     /* 属性标记：子类只装一次，sync 可能被反复调用。 */
-    if (!GetPropW(passbox, CN_PASSBOX_SUBCLASS)) {
-        if (SetWindowSubclass(passbox, cn_passbox_subproc,
+    if (!GetPropW(icon_parent, CN_PASSBOX_SUBCLASS)) {
+        if (SetWindowSubclass(icon_parent, cn_passbox_subproc,
                               CN_PASSBOX_SUB_ID, 0))
-            SetPropW(passbox, CN_PASSBOX_SUBCLASS, (HANDLE)1);
+            SetPropW(icon_parent, CN_PASSBOX_SUBCLASS, (HANDLE)1);
     }
 
-    cn_icon_layout(passbox);
+    cn_icon_layout(icon_parent);
 
     /* 图标是新画的，眼睛斜杠状态得按当前掩码态重新算一次。 */
     if (eye)
         InvalidateRect(eye, NULL, TRUE);
 }
 
-void cn_passbox_icons_clear(HWND passbox)
+void cn_passbox_icons_sync(HWND passbox,
+                           cn_passbox_eye_fn eyetoggle, void *ctx)
+{
+    cn_clear_button_sync(passbox, passbox, true, cn_passbox_default_clear,
+                         eyetoggle, ctx);
+}
+
+void cn_edit_clear_remove(HWND icon_parent)
 {
     HWND eye, clr;
 
-    if (!passbox || !IsWindow(passbox))
+    if (!icon_parent || !IsWindow(icon_parent))
         return;
 
-    eye = (HWND)GetPropW(passbox, CN_PASSBOX_EYE);
-    clr = (HWND)GetPropW(passbox, CN_PASSBOX_CLR);
+    eye = (HWND)GetPropW(icon_parent, CN_PASSBOX_EYE);
+    clr = (HWND)GetPropW(icon_parent, CN_PASSBOX_CLR);
 
-    if (GetPropW(passbox, CN_PASSBOX_SUBCLASS)) {
-        RemoveWindowSubclass(passbox, cn_passbox_subproc, CN_PASSBOX_SUB_ID);
-        RemovePropW(passbox, CN_PASSBOX_SUBCLASS);
+    if (GetPropW(icon_parent, CN_PASSBOX_SUBCLASS)) {
+        RemoveWindowSubclass(icon_parent, cn_passbox_subproc, CN_PASSBOX_SUB_ID);
+        RemovePropW(icon_parent, CN_PASSBOX_SUBCLASS);
     }
 
-    RemovePropW(passbox, CN_PASSBOX_EYE);
-    RemovePropW(passbox, CN_PASSBOX_CLR);
+    RemovePropW(icon_parent, CN_PASSBOX_EYE);
+    RemovePropW(icon_parent, CN_PASSBOX_CLR);
+    RemovePropW(icon_parent, CN_ICON_TEXTEDIT);
+    RemovePropW(icon_parent, CN_EDIT_ONCLEAR);
+    RemovePropW(icon_parent, CN_EDIT_EYEFN);
+    RemovePropW(icon_parent, CN_EDIT_CTX);
 
     if (eye && IsWindow(eye))
         DestroyWindow(eye);

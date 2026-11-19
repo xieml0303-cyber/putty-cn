@@ -1799,6 +1799,100 @@ static void cn_passbox_eye_toggled(void *ctx)
 }
 
 /*
+ * cn: 会话页输入框的清除按钮回调（主机名 / 端口 / 用户名）。
+ *
+ * 为什么不能只清 Edit 文本、靠通知让 handler 同步 Conf：
+ *   - 主机名、端口是 combobox，内部 Edit 的 EN_CHANGE 会被 combo 翻译成
+ *     CBN_EDITCHANGE 才发到对话框；直接给 combo 发 EN_CHANGE 在
+ *     controls.c 里被当成无效通知丢掉。
+ *   - 端口 handler 对空串直接 return，根本不会清 CONF_port。
+ * 所以这里显式清 Conf，再手动补发正确的通知、刷新按钮状态。
+ *
+ * ctx 是一个 int 标记（INT_PTR），区分清的是哪个框；ssd/dlg/conf 从
+ * 全局槽位取（配置框全局只有一个，沿用眼睛图标那套静态变量）。
+ */
+enum { CN_CLEAR_HOST = 1, CN_CLEAR_PORT, CN_CLEAR_USER };
+
+/*
+ * cn: 取 combobox 的顶层窗口句柄（窗口 id = base_id+1）。
+ * 清除图标挂在它上面才能贴到 combo 最右侧的箭头区。
+ */
+static HWND cn_combo_hwnd(dlgparam *dlg, dlgcontrol *ctrl)
+{
+    int id = dlg_get_ctrl_base_id(dlg, ctrl);
+    if (id < 0 || !dlg->hwnd)
+        return NULL;
+    return GetDlgItem(dlg->hwnd, id + 1);
+}
+
+/*
+ * cn: 取 combobox 的内部 Edit 句柄。
+ *
+ * dlg_ctrl_get_hwnd 对 combo 返回的是 combo 顶层（平局时甚至可能是
+ * 标签 STATIC），清除图标要挂在真正能收键盘输入的内部 Edit 上，
+ * 才能用 EM_SETMARGINS 让出右边距。combo 窗口 id = base_id+1。
+ */
+static HWND cn_combo_inner_edit(dlgparam *dlg, dlgcontrol *ctrl)
+{
+    HWND cmb = cn_combo_hwnd(dlg, ctrl);
+    if (!cmb)
+        return NULL;
+    /* combo 的下拉列表类名不是 EDIT，找到的就是内部编辑子窗口。 */
+    return FindWindowExW(cmb, NULL, L"EDIT", NULL);
+}
+
+static void cn_session_clear_field(HWND edit, void *ctx)
+{
+    int which = (int)(INT_PTR)ctx;
+    dlgparam *dlg = cn_session_dlg;
+    Conf *conf;
+    struct sessionsaver_data *ssd = cn_session_ssd;
+
+    if (!dlg || !ssd)
+        return;
+    conf = (Conf *)dlg->data;
+    if (!conf)
+        return;
+
+    switch (which) {
+      case CN_CLEAR_HOST:
+        SetWindowTextW(edit, L"");
+        conf_set_str(conf, CONF_host, "");
+        /* combobox：补发 CBN_EDITCHANGE（combo 的窗口 id = base+1）。 */
+        {
+            int id = dlg_get_ctrl_base_id(dlg, ssd->hostbox) + 1;
+            HWND cmb = GetDlgItem(dlg->hwnd, id);
+            if (cmb)
+                SendMessageW(dlg->hwnd, WM_COMMAND,
+                             MAKEWPARAM(id, CBN_EDITCHANGE), (LPARAM)cmb);
+        }
+        break;
+      case CN_CLEAR_PORT:
+        SetWindowTextW(edit, L"");
+        conf_set_int(conf, CONF_port, 0);
+        {
+            int id = dlg_get_ctrl_base_id(dlg, ssd->portbox) + 1;
+            HWND cmb = GetDlgItem(dlg->hwnd, id);
+            if (cmb)
+                SendMessageW(dlg->hwnd, WM_COMMAND,
+                             MAKEWPARAM(id, CBN_EDITCHANGE), (LPARAM)cmb);
+        }
+        break;
+      case CN_CLEAR_USER:
+        SetWindowTextW(edit, L"");
+        conf_set_str(conf, CONF_username, "");
+        /* 纯 Edit：补发 EN_CHANGE 给对话框。 */
+        SendMessageW(dlg->hwnd, WM_COMMAND,
+                     MAKEWPARAM(GetDlgCtrlID(edit), EN_CHANGE), (LPARAM)edit);
+        break;
+      default:
+        return;
+    }
+
+    cn_session_buttons_changed(dlg, conf);
+}
+
+/*
  * cn: 按当前 Conf 刷新会话页三个按钮的外观与显隐。
  *
  *   「载入密钥」——仅在 SSH 协议下显示；主机名与端口填齐才显示为可用。
@@ -1927,6 +2021,34 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
         cn_apply_pass_plain(ssd, dlg);
         if (hpass)
             cn_passbox_icons_sync(hpass, cn_passbox_eye_toggled, ssd);
+    }
+
+    /*
+     * cn: 主机名 / 端口 / 用户名 —— 复用凭据框那颗叉图标，一键清空。
+     *
+     * 主机名/端口是 combobox：图标挂在 combo 顶层（贴到最右侧箭头区），
+     * EM_SETMARGINS 发给内部 Edit。用户名是纯 Edit，两者都是它自己。
+     * ctx 传整数标记，回调里据此清对应的 Conf。
+     */
+    if (ssd->hostbox && dlg_get_ctrl_base_id(dlg, ssd->hostbox) >= 0) {
+        HWND cmb = cn_combo_hwnd(dlg, ssd->hostbox);
+        HWND hedit = cn_combo_inner_edit(dlg, ssd->hostbox);
+        if (cmb)
+            cn_clear_button_sync(cmb, hedit, false, cn_session_clear_field,
+                                 NULL, (void *)(INT_PTR)CN_CLEAR_HOST);
+    }
+    if (ssd->portbox && dlg_get_ctrl_base_id(dlg, ssd->portbox) >= 0) {
+        HWND cmb = cn_combo_hwnd(dlg, ssd->portbox);
+        HWND pedit = cn_combo_inner_edit(dlg, ssd->portbox);
+        if (cmb)
+            cn_clear_button_sync(cmb, pedit, false, cn_session_clear_field,
+                                 NULL, (void *)(INT_PTR)CN_CLEAR_PORT);
+    }
+    if (ssd->userbox && dlg_get_ctrl_base_id(dlg, ssd->userbox) >= 0) {
+        HWND uedit = dlg_ctrl_get_hwnd(dlg, ssd->userbox);
+        if (uedit)
+            cn_clear_button_sync(uedit, uedit, false, cn_session_clear_field,
+                                 NULL, (void *)(INT_PTR)CN_CLEAR_USER);
     }
 
     set_button_muted(dlg, ssd->okbutton, !filled);

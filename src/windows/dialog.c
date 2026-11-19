@@ -594,6 +594,23 @@ static bool cn_hostbox_dropdown_dead(HWND hcmb)
     return SendMessage(hcmb, CB_GETCOUNT, 0, 0) == 0;
 }
 
+/*
+ * cn: 盖绘箭头后，把 combo 上的清除按钮立刻重画回来。
+ *
+ * 为什么需要：cn_hostbox_cover_arrow 用 GetDCEx+DCX_CLIPCHILDREN 想绕开
+ * 子窗口，但 MSDN 明确写了「窗口已有 WS_CLIPCHILDREN 样式时该标志被忽略」
+ * ——而 config.c 为了让叉不被 combo 自身重绘盖掉，恰恰加了 WS_CLIPCHILDREN。
+ * 于是 FillRect 照样把贴在最右的叉擦成白块（切串口再切回 SSH 尤为明显）。
+ * 盖绘后强制重绘子窗口即可画回来；RDW_UPDATENOW 同步完成，不留闪烁帧。
+ */
+static void cn_hostbox_redraw_clear_buttons(HWND hcmb)
+{
+    HWND child = NULL;
+    while ((child = FindWindowExW(hcmb, child, L"CnPassIconBtn", NULL)) != NULL)
+        RedrawWindow(child, NULL, NULL,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+}
+
 static void cn_hostbox_cover_arrow(HWND hcmb)
 {
     COMBOBOXINFO cbi;
@@ -606,13 +623,15 @@ static void cn_hostbox_cover_arrow(HWND hcmb)
     cbi.cbSize = sizeof(cbi);
     if (!GetComboBoxInfo(hcmb, &cbi))
         return;
-    hdc = GetDC(hcmb);
+    hdc = GetDCEx(hcmb, NULL, DCX_CLIPCHILDREN);
     if (!hdc)
         return;
     rc = cbi.rcButton;                  /* 客户区坐标 */
     rc.left -= 2;                       /* 吃掉按钮左侧的分隔竖线 */
     FillRect(hdc, &rc, GetSysColorBrush(COLOR_WINDOW));
     ReleaseDC(hcmb, hdc);
+
+    cn_hostbox_redraw_clear_buttons(hcmb);
 }
 
 /*
