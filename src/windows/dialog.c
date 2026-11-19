@@ -2599,36 +2599,68 @@ bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
      * 点到编辑框以外的地方：先提交再退出，并且把这一下点击吃掉 —— 放
      * 它过去的话，落点可能是「打开」按钮，改个名字就把连接发出去了。
      */
+    /*
+     * cn: 就地编辑框鼠标消息处理（2026-11-19）。
+     *
+     * 实测（click_probe）：编辑框是浮在 listbox 上的无边框 WS_CHILD，
+     * 但鼠标命中测试 WindowFromPoint 落到的是底下的 listbox，不是 edit。
+     * 因此鼠标消息的 hwnd 一直是 listbox —— 旧代码用 msg.hwnd != edit
+     * 判断"点到外面"，导致在编辑框内单击也被当成点外面而提交退出，
+     * 光标无法插入、无法拖选。
+     *
+     * 正解：一律按鼠标**屏幕坐标**判断是否落在编辑框矩形内：
+     *   - 在框内：把鼠标消息转成客户坐标转发给编辑框（让它自己处理
+     *     插入光标/拖选/双击选词），并设 I 型光标；不要提交；
+     *   - 在框外：按旧逻辑提交退出，并把这一下点击吃掉（防止误触「打开」）。
+     */
     while (!ie.done && IsWindow(edit) && GetMessageW(&msg, NULL, 0, 0)) {
-        if (msg.hwnd != edit &&
-            (msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN ||
-             msg.message == WM_LBUTTONDBLCLK ||
-             msg.message == WM_NCLBUTTONDOWN)) {
-            cn_inline_finish(&ie, true);
-            break;
-        }
-        /*
-         * cn: 拦截所有 WM_SETCURSOR 强制 I 型光标（2026-11-19）。
-         *
-         * 三轮返工的根因（已用独立诊断程序 cursor_diag2 实测）：
-         * 鼠标在编辑框上时，WM_SETCURSOR 会**同时**发给编辑框和父对话框。
-         * 之前只在编辑框子类里设 I 型，父对话框的 DefWindowProc 随后
-         * 用它的窗口类光标（IDC_ARROW）又盖回箭头 —— 三次都栽在这里。
-         *
-         * 正解：在消息循环层拦下所有 WM_SETCURSOR（不管 hwnd 是谁），
-         * 只要鼠标屏幕坐标落在编辑框内，就设 I 型并吃掉消息，
-         * 父窗口再也拿不到这条消息，无法重设箭头。
-         * 用屏幕坐标（GetWindowRect）判断，客户坐标曾判断失败。
-         */
-        if (msg.message == WM_SETCURSOR) {
+        {
             POINT pt;
             RECT wr;
             GetCursorPos(&pt);
             GetWindowRect(edit, &wr);
             if (pt.x >= wr.left && pt.x < wr.right &&
                 pt.y >= wr.top && pt.y < wr.bottom) {
+                /* 鼠标在编辑框内：I 型光标 + 把鼠标消息转交给编辑框 */
                 SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_IBEAM));
-                continue;   /* 不 Dispatch：父窗收不到，无法盖回箭头 */
+                switch (msg.message) {
+                  case WM_LBUTTONDOWN:
+                  case WM_LBUTTONUP:
+                  case WM_LBUTTONDBLCLK:
+                  case WM_RBUTTONDOWN:
+                  case WM_RBUTTONUP:
+                  case WM_MOUSEMOVE:
+                    if (msg.hwnd != edit && IsWindow(edit)) {
+                        POINT cp = pt;
+                        ScreenToClient(edit, &cp);
+                        WPARAM wp = 0;
+                        /* 按钮消息带正确的键状态；用 GetKeyState 拼一份 */
+                        if (msg.message == WM_LBUTTONDOWN ||
+                            msg.message == WM_LBUTTONUP ||
+                            msg.message == WM_LBUTTONDBLCLK ||
+                            msg.message == WM_RBUTTONDOWN ||
+                            msg.message == WM_RBUTTONUP ||
+                            msg.message == WM_MOUSEMOVE) {
+                            wp = 0;
+                            if (GetKeyState(VK_LBUTTON) & 0x8000) wp |= MK_LBUTTON;
+                            if (GetKeyState(VK_RBUTTON) & 0x8000) wp |= MK_RBUTTON;
+                            if (GetKeyState(VK_SHIFT) & 0x8000) wp |= MK_SHIFT;
+                            if (GetKeyState(VK_CONTROL) & 0x8000) wp |= MK_CONTROL;
+                        }
+                        SendMessageW(edit, msg.message, wp,
+                                     MAKELPARAM(cp.x, cp.y));
+                        continue;   /* 已转交：不再按原 hwnd 分发 */
+                    }
+                    break;
+                }
+            } else if (msg.hwnd != edit &&
+                       (msg.message == WM_LBUTTONDOWN ||
+                        msg.message == WM_RBUTTONDOWN ||
+                        msg.message == WM_LBUTTONDBLCLK ||
+                        msg.message == WM_NCLBUTTONDOWN)) {
+                /* 点在编辑框外：提交并吃掉这一下点击，防误触「打开」。 */
+                cn_inline_finish(&ie, true);
+                break;
             }
         }
         TranslateMessage(&msg);
