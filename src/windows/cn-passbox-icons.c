@@ -67,15 +67,14 @@ static bool cn_icon_class_ready;
 static void cn_icon_layout(HWND passbox);
 
 /*
- * 画图标。
+ * 画图标的核心：往给定 HDC 上画，调用方决定 DC 来源（WM_PAINT 的
+ * BeginPaint，或创建/切页后用 GetDC 同步画一次）。
  *
  * 配色：常态灰、悬停时用系统高亮色。背景填 COLOR_WINDOW —— Edit 客户区
  * 是白的，不填会露出父窗口的灰底，看着像贴了块补丁。
  */
-static void cn_icon_paint(HWND hwnd)
+static void cn_icon_draw(HWND hwnd, HDC hdc)
 {
-    PAINTSTRUCT ps;
-    HDC hdc;
     RECT rc;
     HBRUSH bg;
     HPEN pen;
@@ -84,7 +83,6 @@ static void cn_icon_paint(HWND hwnd)
     int w, h, kind, x0, y0, x1, y1, cx, cy, r;
     bool hot, masked;
 
-    hdc = BeginPaint(hwnd, &ps);
     GetClientRect(hwnd, &rc);
 
     w = rc.right - rc.left;
@@ -96,10 +94,8 @@ static void cn_icon_paint(HWND hwnd)
     FillRect(hdc, &rc, bg);
     DeleteObject(bg);
 
-    if (w <= 4 || h <= 4) {
-        EndPaint(hwnd, &ps);
+    if (w <= 4 || h <= 4)
         return;
-    }
 
     fg = hot ? GetSysColor(COLOR_HOTLIGHT) : RGB(120, 120, 120);
     /*
@@ -165,7 +161,45 @@ static void cn_icon_paint(HWND hwnd)
     SelectObject(hdc, oldbrush);
     SelectObject(hdc, oldpen);
     DeleteObject(pen);
+}
+
+/*
+ * WM_PAINT 走 BeginPaint 拿 DC。
+ *
+ * 早期这里还有一条"绘制完成"的早退分支（w<=4||h<=4 时 EndPaint 返回），
+ * 抽函数后统一收口到 WndProc 的 EndPaint，避免两条路径各管各的。
+ */
+static void cn_icon_paint(HWND hwnd)
+{
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwnd, &ps);
+
+    cn_icon_draw(hwnd, hdc);
+
     EndPaint(hwnd, &ps);
+}
+
+/*
+ * 同步绘制：GetDC 直接画，不等 WM_PAINT。
+ *
+ * 为什么需要：切页时面板在 WM_SETREDRAW=false 下销毁重建，新图标子窗口
+ * 创建时的 WM_PAINT 会被父窗口的红绘状态吞掉；事后 InvalidateRect 又因
+ * 父窗口带 WS_CLIPCHILDREN 而跳过子窗口区域。结果图标停在灰底没笔画，
+ * 表现就是「会话→终端→会话」后几颗叉全变灰块。
+ *
+ * 创建后、layout 后各同步画一次，彻底脱离对 WM_PAINT 时机的依赖。
+ */
+static void cn_icon_sync_draw(HWND hwnd)
+{
+    HDC hdc;
+
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+    hdc = GetDC(hwnd);
+    if (!hdc)
+        return;
+    cn_icon_draw(hwnd, hdc);
+    ReleaseDC(hwnd, hdc);
 }
 
 /* 点击后的动作：调挂在输入框上的回调，具体清空/切明文由调用方决定。 */
@@ -379,6 +413,18 @@ static void cn_icon_layout(HWND parent)
     SendMessageW(textedit, EM_SETMARGINS, EC_RIGHTMARGIN,
                  (LPARAM)MAKELONG(0, margin));
 
+    /*
+     * cn: 尺寸/位置定完后立即同步绘制。
+     * MoveWindow(...,TRUE) 会擦掉图标旧内容，而它触发的 WM_PAINT 在切页
+     * 期间会被父窗口的 WM_SETREDRAW=false 吞掉 —— 图标就停在灰底。
+     * 这里在每次 layout 末尾（含 WM_SIZE / WM_WINDOWPOSCHANGED）都同步
+     * 画一次，保证任何尺寸变化后笔画都在。
+     */
+    if (eye)
+        cn_icon_sync_draw(eye);
+    if (clr)
+        cn_icon_sync_draw(clr);
+
     cn_trace("PB layout client=%dx%d sz=%d clr=%d..%d combo=%d",
              rc.right - rc.left, h, sz, x_clr, x_clr + sz, (int)combo);
 }
@@ -489,9 +535,29 @@ void cn_clear_button_sync(HWND icon_parent, HWND text_edit, bool with_eye,
 
     cn_icon_layout(icon_parent);
 
-    /* 图标是新画的，眼睛斜杠状态得按当前掩码态重新算一次。 */
+    /*
+     * 图标是新画的，两颗都要标记失效：
+     *   - 眼睛：斜杠状态得按当前掩码态重算；
+     *   - 叉：切页时面板在 WM_SETREDRAW=false 下销毁重建，恢复重绘后
+     *     只有被 InvalidateRect 标记的子窗口才会重画。旧代码只 invalidate
+     *     眼睛不管叉，切「会话→终端→会话」后叉就停在灰底没笔画的状态。
+     */
     if (eye)
         InvalidateRect(eye, NULL, TRUE);
+    if (clr)
+        InvalidateRect(clr, NULL, TRUE);
+
+    /*
+     * cn: 关键——同步画一次，不等 WM_PAINT。
+     * 切页重建时图标的 WM_PAINT 会被父窗口 redraw 状态吞掉，事后 invalidate
+     * 又因 WS_CLIPCHILDREN 跳过子窗口区域，图标就停在灰底。这里用 GetDC
+     * 立即画，彻底摆脱对 WM_PAINT 时机的依赖（画完仍 invalidate 一次，
+     * 让系统有机会用 Paint 流程再画一遍，二者幂等）。
+     */
+    if (eye)
+        cn_icon_sync_draw(eye);
+    if (clr)
+        cn_icon_sync_draw(clr);
 }
 
 void cn_passbox_icons_sync(HWND passbox,

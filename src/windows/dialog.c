@@ -611,6 +611,33 @@ static void cn_hostbox_redraw_clear_buttons(HWND hcmb)
                      RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
 }
 
+/*
+ * cn: 切页后强制重绘所有清除图标（含挂在 Edit 下的用户名/密码图标）。
+ *
+ * 切页在 WM_SETREDRAW=false 期间销毁并重建整页控件，新图标子窗口创建后
+ * 没有正常的 paint 周期；恢复重绘时的 InvalidateRect(对话框) 又因为父窗口
+ * 带 WS_CLIPCHILDREN 而跳过子窗口区域 —— 图标永远停在灰底没笔画，表现
+ * 就是「会话→终端→会话」之后几颗叉全变成灰块。
+ *
+ * EnumChildWindows 递归整棵窗口树（图标是 combo/edit 的子窗口），逐个
+ * RDW_UPDATENOW 同步重画，不留闪烁帧。
+ */
+static BOOL CALLBACK cn_redraw_icon_enum(HWND hwnd, LPARAM lp)
+{
+    wchar_t cls[64];
+    (void)lp;
+    GetClassNameW(hwnd, cls, 64);
+    if (lstrcmpW(cls, L"CnPassIconBtn") == 0)
+        RedrawWindow(hwnd, NULL, NULL,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    return TRUE;
+}
+
+static void cn_redraw_all_clear_buttons(HWND dlg)
+{
+    EnumChildWindows(dlg, cn_redraw_icon_enum, 0);
+}
+
 static void cn_hostbox_cover_arrow(HWND hcmb)
 {
     COMBOBOXINFO cbi;
@@ -1231,6 +1258,16 @@ enum {
  * (Being a dialog procedure, in general it returns 0 if the default
  * dialog processing should be performed, and 1 if it should not.)
  */
+/*
+ * cn: 切页后延迟重绘清除图标的自定义消息。
+ *
+ * 为什么必须延迟到消息循环：在 TVN_SELCHANGED 处理内部直接重绘会被
+ * 随后的 SetFocus / 按钮样式重设 / 对话框重绘擦成灰底（实测手动
+ * RedrawWindow 在消息循环空闲时调用才有效）。PostMessage 到队尾，
+ * 等本轮绘制全部结束后再画，才是稳定正确的时机。
+ */
+#define WM_CN_REDRAW_ICONS  (WM_APP + 0x6374)
+
 static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
                                   LPARAM lParam, void *ctx)
 {
@@ -1238,6 +1275,12 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
     const int DEMO_SCREENSHOT_TIMER_ID = 1230;
     HWND treeview;
     struct treeview_faff tvfaff;
+
+    /* cn: 延迟重绘图标——切页完成后由 PostMessage 投递到此。 */
+    if (msg == WM_CN_REDRAW_ICONS) {
+        cn_redraw_all_clear_buttons(hwnd);
+        return 0;
+    }
 
     switch (msg) {
       case WM_CLOSE:
@@ -1554,6 +1597,13 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
              * reapply it whenever we land back on the Session page. */
             if (!pds->dp->apply_cb)
                 cn_style_snapshot_buttons(hwnd);
+
+            /*
+             * cn: 投递延迟重绘图标（见 WM_CN_REDRAW_ICONS 说明）。
+             * 不能在此同步重绘——随后的 SetFocus / 按钮样式重设会把刚画的
+             * 叉擦成灰底，实测「会话→终端→会话」后叉变灰块就是这个原因。
+             */
+            PostMessage(hwnd, WM_CN_REDRAW_ICONS, 0, 0);
         }
         return 0;
 
