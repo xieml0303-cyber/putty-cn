@@ -2476,24 +2476,6 @@ static LRESULT CALLBACK cn_inline_wndproc(HWND hwnd, UINT msg,
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-/*
- * cn: 重命名时选中文本的初始范围（对齐资源管理器 F2）。
- * 资源管理器对「主名.扩展名」只选主名、扩展名不选；点号在开头或
- * 后面没内容（如 ".bashrc"）则整串全选。会话显示名多是主机名，
- * 这条规则同样适用：xieml0303.me 选 xieml0303，中文名没有点号全选。
- */
-static void cn_inline_select_initial(HWND edit, const wchar_t *text)
-{
-    const wchar_t *dot = NULL, *p;
-    for (p = text; *p; p++)
-        if (*p == L'.')
-            dot = p;
-    if (dot && dot != text && dot[1])
-        SendMessageW(edit, EM_SETSEL, 0, (LPARAM)(dot - text));
-    else
-        SendMessageW(edit, EM_SETSEL, 0, -1);
-}
-
 bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
 {
     HINSTANCE inst = GetModuleHandle(NULL);
@@ -2602,14 +2584,8 @@ bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
     ie.oldproc = (WNDPROC)SetWindowLongPtrW(edit, GWLP_WNDPROC,
                                             (LONG_PTR)cn_inline_wndproc);
 
-    /* 智能全选：有扩展名只选主名，否则全选（对齐资源管理器 F2）。 */
-    {
-        int wlen = GetWindowTextLengthW(edit);
-        wchar_t *wcur = snewn(wlen + 1, wchar_t);
-        GetWindowTextW(edit, wcur, wlen + 1);
-        cn_inline_select_initial(edit, wcur);
-        sfree(wcur);
-    }
+    /* 全选：改名时一个字符都不用先删（会话名的点号不是扩展名，不做特殊处理）。 */
+    SendMessageW(edit, EM_SETSEL, 0, -1);
     SetFocus(edit);
 
     /*
@@ -2630,6 +2606,24 @@ bool cn_inline_edit(HWND listbox, int row, char *buf, int cap)
              msg.message == WM_NCLBUTTONDOWN)) {
             cn_inline_finish(&ie, true);
             break;
+        }
+        /*
+         * cn: 光标在编辑框内移动时强制设 I 型（对齐资源管理器）。
+         * 上次只在窗口过程的 WM_SETCURSOR 里设，实测没生效 ——
+         * 本循环用 GetMessage 抓全线程消息，鼠标移动时 EDIT 收到的是
+         * WM_MOUSEMOVE，而它的默认过程不会主动刷光标，父对话框类的
+         * 箭头光标就一直盖着。在这里按实际鼠标事件设，才能可靠生效。
+         */
+        if (msg.hwnd == edit && msg.message == WM_MOUSEMOVE) {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(edit, &pt);
+            {
+                RECT rc;
+                GetClientRect(edit, &rc);
+                if (PtInRect(&rc, pt))
+                    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_IBEAM));
+            }
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
