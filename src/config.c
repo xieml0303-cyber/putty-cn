@@ -472,6 +472,14 @@ static void fill_serial_port_list(dlgcontrol *ctrl, dlgparam *dlg,
 
 static void cn_refresh_userbox(dlgparam *dlg);
 
+/*
+ * cn: 「记录日志」的意图槽位。定义提前到这里，因为 config_host_handler
+ * 改目标时要按新主机名重算日志路径（见该函数 EVENT_VALCHANGE 分支）。
+ * 原定义在下方 cn_take_log_request 附近，C 不允许在定义之前引用。
+ */
+static int cn_session_logtype_request;
+static char *cn_session_logfile_request;
+
 static void config_host_handler(dlgcontrol *ctrl, dlgparam *dlg,
                                 void *data, int event)
 {
@@ -561,6 +569,21 @@ static void config_host_handler(dlgcontrol *ctrl, dlgparam *dlg,
         sfree(s);
         /* cn: 主机名变了，会话页按钮的可用状态要跟着重算。 */
         cn_session_buttons_changed(dlg, conf);
+
+        /*
+         * cn: 改主机名/串口后，若「记录日志」已勾选，必须按新目标重算
+         * 日志文件名（2026-11-19）。一次性日志的文件名是「点勾选时」
+         * 按当时的目标定死的（见 cn_log_path_for_runtime）；典型翻车
+         * 场景：选中历史会话 10.0.0.1（路径定成 10.0.0.1）→ 把主机名
+         * 改成 10.0.0.3 → 连接，日志仍落在 10.0.0.1_*.log。这里在目标
+         * 变更时重算，路径始终对应最终连接目标。未勾选（意图为 0）时
+         * 不动，避免用户还没决定记录就凭空生成路径。串口模式同样走这个
+         * 分支，conf_dest 会取 serline，一并覆盖。
+         */
+        if (cn_session_logtype_request != 0) {
+            sfree(cn_session_logfile_request);
+            cn_session_logfile_request = cn_log_path_for_runtime(conf);
+        }
     }
 }
 
@@ -842,10 +865,8 @@ bool cn_take_xfer_request(void)
  * Conf 副本里（log_init 内部还会再 conf_copy 一次，用户配置始终没被碰）。
  *
  * 值存的是要记的日志类型（LGTYP_ASCII 等），0 表示没这个意图。
+ * （变量定义已提前到 config_host_handler 之前，见文件上方。）
  */
-static int cn_session_logtype_request;
-static char *cn_session_logfile_request;
-
 int cn_take_log_request(char **path_out)
 {
     int ret = cn_session_logtype_request;
