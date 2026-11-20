@@ -48,23 +48,35 @@ const char *win_strerror(int error)
     es = find234(errstrings, &error, errstring_find);
 
     if (!es) {
-        char msgtext[65536]; /* maximum size for FormatMessage is 64K */
+        /*
+         * cn: 必须用宽字符版 FormatMessage，再显式转 UTF-8。
+         * 原来的 FormatMessage（A 版）返回本机代码页（中文 Windows 是
+         * GBK）的字节串，被当成 UTF-8 拼进弹窗后中文全部变成菱形问号，
+         * 只有 "I/O" 这种纯 ASCII 片段幸存（串口断开弹窗实测）。
+         * PuTTY 全工程的字符串都是 UTF-8，故此处以 CP_UTF8 转换。
+         */
+        wchar_t msgtext[65536]; /* maximum size for FormatMessage is 64K */
+        char *msg_utf8;
 
         es = snew(struct errstring);
         es->error = error;
-        if (!FormatMessage((FORMAT_MESSAGE_FROM_SYSTEM |
-                            FORMAT_MESSAGE_IGNORE_INSERTS), NULL, error,
-                           MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-                           msgtext, lenof(msgtext)-1, NULL)) {
-            sprintf(msgtext,
-                    "(unable to format: FormatMessage returned %u)",
-                    (unsigned int)GetLastError());
+        if (!FormatMessageW((FORMAT_MESSAGE_FROM_SYSTEM |
+                             FORMAT_MESSAGE_IGNORE_INSERTS), NULL, error,
+                            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+                            msgtext, lenof(msgtext)-1, NULL)) {
+            swprintf(msgtext, lenof(msgtext),
+                     L"(unable to format: FormatMessage returned %u)",
+                     (unsigned int)GetLastError());
         } else {
-            int len = strlen(msgtext);
-            if (len > 0 && msgtext[len-1] == '\n')
-                msgtext[len-1] = '\0';
+            size_t len = wcslen(msgtext);
+            if (len > 0 && msgtext[len-1] == L'\n')
+                msgtext[len-1] = L'\0';
+            if (len > 1 && msgtext[len-2] == L'\r')
+                msgtext[len-2] = L'\0';
         }
-        es->text = dupprintf("Error %d: %s", error, msgtext);
+        msg_utf8 = dup_wc_to_mb(CP_UTF8, msgtext, "?");
+        es->text = dupprintf("Error %d: %s", error, msg_utf8);
+        sfree(msg_utf8);
         add234(errstrings, es);
     }
 
