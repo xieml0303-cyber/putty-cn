@@ -1196,6 +1196,13 @@ static void cl_ctrlalt(Conf *c)
 static void cl_serspeed(Conf *c)
 { conf_set_int(c, CONF_serspeed, 115200); }
 
+/*
+ * cn: 串口号。在下拉里选一个 COM 口 —— 与波特率同为「本次窗口」的
+ * 串口选择，不该进改动清单、也不该点亮保存按钮（2026-11-20 主人定）。
+ */
+static void cl_serline(Conf *c)
+{ conf_set_str(c, CONF_serline, "COM4"); }
+
 void test_changelist(void)
 {
     /* The five the user reported. */
@@ -1373,6 +1380,24 @@ void test_changelist(void)
         cl_serspeed(cur);
         if (!conf_equal(base, cur)) {
             fprintf(stderr, "fail: 改波特率不该让配置变脏\n");
+            nfails++;
+        }
+        conf_free(base);
+        conf_free(cur);
+    }
+    /*
+     * cn: 串口号同样不进清单（2026-11-20）。在串口列表里选 COM 口
+     * 不算会话配置改动，清单与变脏判定都必须忽略它。
+     */
+    check_changelist("serline 不进清单", cl_serline, "(无可见改动)");
+    {
+        Conf *base = conf_new();
+        Conf *cur = conf_new();
+        do_defaults(NULL, base);
+        conf_copy_into(cur, base);
+        cl_serline(cur);
+        if (!conf_equal(base, cur)) {
+            fprintf(stderr, "fail: 改串口号不该让配置变脏\n");
             nfails++;
         }
         conf_free(base);
