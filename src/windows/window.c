@@ -97,6 +97,49 @@ static int cn_message_box(HWND hwnd, const char *text, const char *title,
 #define IDM_LOGSTOP   0x01D0
 #define IDM_SPECIALSEP 0x0200
 
+/*
+ * cn: 本地功能键框架（2026-11-20）。
+ *
+ * 带修饰键的 F1-F12 可绑到本地动作；纯 F 键仍原样发给远程端。
+ * 下面三个是「额外新增」的动作 —— 菜单里没有入口，只能由功能键触发。
+ *
+ * ID 必须取 16 的倍数：WM_COMMAND/WM_SYSCOMMAND 分发用
+ * `switch (wParam & ~0xF)`，低 4 位会被清掉，非 16 倍数会串到同一分支。
+ */
+#define IDM_COPYSESSION   0x0210
+#define IDM_SCROLLTOP     0x0220
+#define IDM_SCROLLBOTTOM  0x0230
+
+/*
+ * cn: F 键本地快捷键绑定表。
+ *
+ * 行 = F1..F12（下标 0..11），列 = 修饰键组合：
+ *   0 = 无修饰（纯 F 键，本地快捷键主战场）
+ *   1 = Ctrl
+ *   2 = Shift
+ *   3 = Ctrl+Shift
+ * 值为 0 表示未绑定 —— 该组合按键原样放行给远程端。
+ *
+ * Alt 组合不进这张表：Alt+F1-F12 一律交给 TranslateKey 生成远程功能键
+ * 序列（2026-11-20 主人要求，远程 F 键改由 Alt+F 触发），这样原本的
+ * F 键功能仍能使用，只是触发方式从纯 F 挪到了 Alt+F。
+ *
+ * 当前绑定由主人在 reports/putty-fkey-bindings.xlsx 拍板（2026-11-21），
+ * 均为无修饰列；后续增改键位照表格继续填这张表即可。
+ * 可用动作 = 所有 IDM_*（菜单动作）+ 上面三个新动作。
+ */
+static unsigned cn_fkey_action[12][4] = {
+    /* [0]=无修饰  [1]=Ctrl  [2]=Shift  [3]=Ctrl+Shift */
+    /* F1  */ [0]  = { IDM_NEWSESS,   0, 0, 0 },
+    /* F2  */ [1]  = { IDM_RESTART,   0, 0, 0 },
+    /* F3  */ [2]  = { IDM_LOGSTART,  0, 0, 0 },
+    /* F4  */ [3]  = { IDM_LOGSTOP,   0, 0, 0 },
+    /* F5  */ [4]  = { IDM_RESET,     0, 0, 0 },
+    /* F10 */ [9]  = { IDM_XFER,      0, 0, 0 },
+    /* F11 */ [10] = { IDM_FULLSCREEN,0, 0, 0 },
+    /* F12 */ [11] = { IDM_COPYALL,   0, 0, 0 },
+};
+
 #define IDM_SPECIAL_MIN 0x0400
 #define IDM_SPECIAL_MAX 0x0800
 
@@ -146,6 +189,58 @@ static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 static void restore_drag_full_on_startup(void);
 static int TranslateKey(WinGuiSeat *wgs, UINT message, WPARAM wParam,
                         LPARAM lParam, unsigned char *output);
+
+/*
+ * cn: F 键本地快捷键拦截。返回 true 表示已消费，按键不再发远程。
+ *
+ * 2026-11-20 起语义对调：纯 F1-F12（含 Ctrl/Shift/Ctrl+Shift 组合）
+ * 优先做本地动作；Alt+F1-F12 一律放行，交给 TranslateKey 生成远程
+ * 功能键序列 —— 原本的 F 键功能改由 Alt+F 触发。
+ *
+ * 表列 0=无修饰, 1=Ctrl, 2=Shift, 3=Ctrl+Shift。Alt（含 AltGr）不进表，
+ * 一律不拦：一来它是远程 F 键的新触发方式，二来 Alt+F4 关窗、Alt+Space
+ * 系统菜单这些 Windows 保留组合必须原样留给系统。
+ * 只在 KEYDOWN 触发一次，KEYUP 直接放行（F 键终端序列只在 keydown
+ * 分支生成，吞 KEYUP 毫无意义还会打乱系统的按键状态）。
+ * GetKeyState 读的是「消息队列处理到此刻」的状态，与 TranslateKey 内部
+ * 用 GetKeyboardState 读到的状态一致，不会因重入而错位。
+ */
+static bool cn_try_local_fkey(HWND hwnd, UINT message, WPARAM wParam,
+                              LPARAM lParam)
+{
+    int fkey, mods;
+    unsigned action;
+
+    if (wParam < VK_F1 || wParam > VK_F12)
+        return false;
+    if (message != WM_KEYDOWN && message != WM_SYSKEYDOWN)
+        return false;
+    if (HIWORD(lParam) & KF_UP)
+        return false;
+
+    fkey = (int)(wParam - VK_F1);
+
+    /* Alt 键按下（含 AltGr）时不拦：Alt+F1-F12 是远程功能键的触发方式 */
+    if ((GetKeyState(VK_MENU) & 0x80) || (GetKeyState(VK_RMENU) & 0x80))
+        return false;
+
+    /* 表列：0=无修饰, 1=Ctrl, 2=Shift, 3=Ctrl+Shift */
+    {
+        bool ctrl = (GetKeyState(VK_CONTROL) & 0x80) != 0;
+        bool shift = (GetKeyState(VK_SHIFT) & 0x80) != 0;
+        mods = ctrl ? (shift ? 3 : 1) : (shift ? 2 : 0);
+    }
+
+    action = cn_fkey_action[fkey][mods];
+    if (!action)
+        return false;                /* 未绑定：原样放行（含其自动重复） */
+
+    /* 已绑定：自动重复事件吞掉但不重复投递，只有首次按下触发一次 */
+    if (!(HIWORD(lParam) & KF_REPEAT))
+        PostMessage(hwnd, WM_SYSCOMMAND, action, 0);
+    return true;
+}
+
 static void init_palette(WinGuiSeat *wgs);
 static void init_fonts(WinGuiSeat *wgs, int, int);
 static void init_dpi_info(WinGuiSeat *wgs);
@@ -3329,6 +3424,37 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
             if (wgs->ldisc)
                 ldisc_echoedit_update(wgs->ldisc);
             break;
+          /*
+           * cn: 三个「额外新增」动作，菜单里没有入口，只由功能键触发。
+           * 都在 WM_COMMAND/WM_SYSCOMMAND 分发里落地，键盘侧只管投递
+           * IDM，逻辑与菜单动作完全共用一条路径。
+           */
+          case IDM_COPYSESSION: {
+            /*
+             * 复制会话信息到剪贴板：目标地址（串口模式下是串口线）、
+             * 端口、协议名。用 write_aclip（CF_TEXT），与菜单里
+             * 「全部复制」走同一套剪贴板所有权管理。
+             */
+            const char *dest = conf_dest(wgs->conf);
+            int protocol = conf_get_int(wgs->conf, CONF_protocol);
+            bool serial = protocol == PROT_SERIAL;
+            char *text;
+            if (serial)
+                text = dupprintf("串口：%s", dest ? dest : "");
+            else
+                text = dupprintf("%s：%d", dest ? dest : "",
+                                 conf_get_int(wgs->conf, CONF_port));
+            write_aclip(hwnd, CLIP_SYSTEM, text, strlen(text));
+            sfree(text);
+            cn_toast_notify(wgs, "已复制会话信息");
+            break;
+          }
+          case IDM_SCROLLTOP:
+            term_scroll(wgs->term, +1, 0);   /* 回滚区最顶端 */
+            break;
+          case IDM_SCROLLBOTTOM:
+            term_scroll(wgs->term, -1, 0);   /* 回到当前屏幕底部 */
+            break;
           case IDM_ABOUT:
             showabout(hwnd);
             break;
@@ -4057,6 +4183,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
          * number noise.
          */
         noise_ultralight(NOISE_SOURCE_KEY, lParam);
+
+        /*
+         * cn: F1-F12 本地快捷键优先分发。纯 F 键（含 Ctrl/Shift 组合）
+         * 命中绑定表就直接返回，不让 TranslateKey 把它转成终端序列；
+         * Alt+F 一律放行，由 TranslateKey 生成远程功能键序列。
+         */
+        if (cn_try_local_fkey(hwnd, message, wParam, lParam))
+            return 0;
 
         /*
          * We don't do TranslateMessage since it disassociates the
@@ -5442,9 +5576,17 @@ static int TranslateKey(WinGuiSeat *wgs, UINT message, WPARAM wParam,
           case VK_F20: fkey_number = 20; goto numbered_function_key;
           numbered_function_key:
             consumed_alt = false;
+            /*
+             * cn: Alt+F1-F12 顶替原来的纯 F1-F12 发往远程：这里不把 Alt
+             * 编入序列，稍后把 TranslateKey 在开头加的 ESC 前缀一并去掉，
+             * 于是 Alt+F1 发出的字节串与改动前的纯 F1 完全一致。
+             * Shift / Ctrl 语义保留（Alt+Shift+F1 仍是 Shift+F1）。
+             */
             p += format_function_key((char *)p, wgs->term, fkey_number,
                                      shift_state & 1, shift_state & 2,
-                                     left_alt, &consumed_alt);
+                                     false, &consumed_alt);
+            if (left_alt)
+                consumed_alt = true;   /* 吃掉开头那个 ESC 前缀 */
             if (consumed_alt) {
                 /* supersedes the usual prefixing of Esc */
                 p -= 1;
