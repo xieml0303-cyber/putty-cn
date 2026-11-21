@@ -1251,7 +1251,17 @@ bool BinarySink_put_wc_to_mb(
     if (!wclen)
         return true;
 
-    reverse_mapping *rmap = get_reverse_mapping(codepage);
+    /*
+     * cn: CP_UTF8 绝不查反向映射表。这张表由 init_ucs 为终端行代码页
+     * 建立，结构上每个 Unicode 码点只能映射出一个字节；UTF-8 是多字节
+     * 编码，走表驱动会让每个非 ASCII 字符全部落入 defchr —— 终端字符集
+     * 选 UTF-8 时（decode_codepage("UTF-8") 返回 65001），传输窗口本地
+     * 文件名经 put_wc_to_mb(CP_UTF8) 全部变成问号（2026-11-21 主人报告）。
+     * 1293 行对 CP_UTF8 的 defchr=NULL 特判表明设计意图本就是走下方
+     * WideCharToMultiByte 路径，表驱动拦截属于逻辑漏洞。
+     */
+    reverse_mapping *rmap = (codepage == CP_UTF8) ?
+        NULL : get_reverse_mapping(codepage);
 
     if (rmap) {
         size_t defchr_len = 0;
