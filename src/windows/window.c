@@ -386,7 +386,7 @@ static void cn_set_offline_title(WinGuiSeat *wgs);
  * cn: 主菜单栏两项运行态开关的置灰同步。定义在 close_session 之前，
  * 但 start_backend 比它们更早调用，故先声明。
  */
-static void cn_sync_restart_menu(WinGuiSeat *wgs);
+static void cn_sync_session_menus(WinGuiSeat *wgs);
 static void cn_sync_log_menu(WinGuiSeat *wgs);
 static void win_seat_connection_fatal(Seat *seat, const char *msg);
 static void win_seat_nonfatal(Seat *seat, const char *msg);
@@ -529,7 +529,7 @@ static void start_backend(WinGuiSeat *wgs)
      * （在线重启没意义），「开始记录日志」放开（有会话可记了）。
      * 重启路径也走这里，所以离线期间置灰的那两项会被重新算一遍。
      */
-    cn_sync_restart_menu(wgs);
+    cn_sync_session_menus(wgs);
     cn_sync_log_menu(wgs);
 }
 
@@ -571,12 +571,25 @@ static void cn_set_offline_title(WinGuiSeat *wgs)
  * 「会话日志」两项看 LogContext 里的 logtype：这是运行态，conf 里那个
  * 可能是用户配置的旧值，与「此刻是否正在写文件」未必一致。
  */
-static void cn_sync_restart_menu(WinGuiSeat *wgs)
+static void cn_sync_session_menus(WinGuiSeat *wgs)
 {
     if (!wgs->menu_session)
         return;
     EnableMenuItem(wgs->menu_session, IDM_RESTART, MF_BYCOMMAND |
                    (wgs->backend ? MF_GRAYED : MF_ENABLED));
+
+    /*
+     * cn: 文件传输入口必须跟连接状态走。原先只在菜单构建时算一次
+     * can_xfer，而构建发生在 start_backend 之前（backend 必为 NULL），
+     * 结果 SSH 在线时菜单项也一直灰着（2026-11-21 主人报告的存量 bug，
+     * 从 cn4 初始快照就存在）。挂进本函数后，连接建立/关闭的既有
+     * 同步调用点会自动点亮/置灰。条件与构建时一致：SSH 且在线。
+     * F10 快捷键不经过菜单置灰，离线误按由分发侧的错误弹窗兜底。
+     */
+    EnableMenuItem(wgs->menu_session, IDM_XFER, MF_BYCOMMAND |
+                   ((wgs->backend != NULL &&
+                     conf_get_int(wgs->conf, CONF_protocol) == PROT_SSH)
+                        ? MF_ENABLED : MF_GRAYED));
 }
 
 static void cn_sync_log_menu(WinGuiSeat *wgs)
@@ -669,7 +682,7 @@ static void close_session(void *vctx)
         conf_set_int(wgs->conf, CONF_logtype, LGTYP_NONE);
         log_reconfig(wgs->logctx, wgs->conf);
     }
-    cn_sync_restart_menu(wgs);
+    cn_sync_session_menus(wgs);
     cn_sync_log_menu(wgs);
 }
 
@@ -1120,7 +1133,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         cn_append_menu(wgs->menu_log, MF_ENABLED, IDM_LOGSTOP,
                    "停止记录日志(&T)");
         cn_sync_log_menu(wgs);
-        cn_sync_restart_menu(wgs);
+        cn_sync_session_menus(wgs);
 
         cn_append_menu(wgs->menu_func, MF_ENABLED, IDM_SHOWLOG,
                    "事件日志(&E)");
