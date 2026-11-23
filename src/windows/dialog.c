@@ -167,7 +167,7 @@ static void cn_style_snapshot_buttons(HWND hwnd)
     HWND h = 0;
 
     hdel = cn_find_button(hwnd, "cn_btn_delete", "删除");
-    hinit = cn_find_button(hwnd, "cn_btn_init", "初始化设置");
+    hinit = cn_find_button(hwnd, "cn_btn_reset", "重置填写");
     hlog = cn_find_button(hwnd, "cn_btn_log", "记录日志");
     hnew = cn_find_button(hwnd, "cn_btn_newfolder", "新目录");
     if (!hdel || !hinit)
@@ -186,13 +186,13 @@ static void cn_style_snapshot_buttons(HWND hwnd)
     }
 
     /* Balanced button size: a touch wider than the layout default so
-     * 初始化设置 fits on one line (68 px), a touch shorter than the
+     * 重置填写 fits on one line (68 px), a touch shorter than the
      * standard height, and safely inside the group frame.
      *
      * cn: 「只做一次」的标记必须挂在按钮自身，不能挂对话框——切页会
      * 销毁并重建面板控件，但对话框 hwnd 不变，标记留在对话框上就会
      * 让重建出来的新按钮跳过这一步，宽度退回布局默认值（68→63），
-     * 于是「初始化设置」五个字被截断。挂在按钮上，新按钮没有标记，
+     * 于是「重置填写」四个字被截断。挂在按钮上，新按钮没有标记，
      * 自然会重新调整一次；同一按钮被 repin 定时器重复调用时标记已
      * 存在，仍然幂等，不会越缩越小。
      *
@@ -217,7 +217,7 @@ static void cn_style_snapshot_buttons(HWND hwnd)
     }
 
     /* Pin 删除 to the top of the history list box (next to the
-     * entries it acts on), 初始化设置 to the bottom. */
+     * entries it acts on), 重置填写 to the bottom. */
     if (hlist) {
         RECT rl, rd, ri;
         GetWindowRect(hlist, &rl);
@@ -259,7 +259,7 @@ static void cn_style_snapshot_buttons(HWND hwnd)
                      SWP_NOSIZE | SWP_NOZORDER);
         /*
          * cn: 「记录日志」夹在两者正中间。删除已贴列表顶（有「新目录」
-         * 时它下面再压一个按钮）、初始化设置贴列表底，取两者中间的空档
+         * 时它下面再压一个按钮）、重置填写贴列表底，取两者中间的空档
          * 放中点即可。高度都用各自 rect 的原始尺寸算（SetWindowPos 不
          * 改高度，所以屏幕坐标差就等于客户区高度差）。
          */
@@ -1479,7 +1479,7 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
             while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
                 wchar_t text[64];
                 GetWindowTextW(h, text, lenof(text));
-                if (cn_text_is(text, "初始化设置"))
+                if (cn_text_is(text, "重置填写"))
                     cn_init = h;
             }
             if (cn_list && cn_init) {
@@ -1691,14 +1691,6 @@ bool do_config(Conf *conf)
     pds->dp->track_changes = true;
     pds->dp->baseline = conf_copy(conf);
     pds->dp->ctrlbox = pds->ctrlbox;
-    /* cn: ensure the settings-initialization snapshot exists, taking
-     * the configuration at first open as the baseline. */
-    {
-        Conf *snap = conf_new();
-        if (!load_settings("SettingsSnapshot", snap))
-            save_settings("SettingsSnapshot", conf);
-        conf_free(snap);
-    }
     setup_config_box(pds->ctrlbox, false, 0, 0);
     win_setup_config_box(pds->ctrlbox, &pds->dp->hwnd, has_help(), false, 0);
 

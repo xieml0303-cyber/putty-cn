@@ -1618,7 +1618,7 @@ struct sessionsaver_data {
     dlgcontrol *passbox;        /* cn: 「凭据（密码）」输入框 */
     dlgcontrol *listbox;
     dlgcontrol *savebutton, *delbutton;
-    dlgcontrol *initbutton;     /* cn: 恢复到设置初始化快照 */
+    dlgcontrol *resetbutton;    /* cn: 只重置表单填写（不动会话历史条目） */
     dlgcontrol *logbutton;      /* cn: 本次连接记录会话日志（复选框） */
     dlgcontrol *loadkeybutton;  /* cn: 凭据框右侧的「载入密钥」 */
     dlgcontrol *protradio;      /* cn: 「连接类型」单选组，历史条目回填协议后要刷新 */
@@ -2405,7 +2405,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
     static const struct { int which; const char *prop; } tags[] = {
         { 0, "cn_btn_newfolder" },
         { 1, "cn_btn_delete" },
-        { 2, "cn_btn_init" },
+        { 2, "cn_btn_reset" },
         { 3, "cn_btn_log" },
         /*
          * cn: 「连接 / 应用」按钮也打标记。自动化测试要能可靠地点到它
@@ -2426,7 +2426,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
         switch (tags[k].which) {
           case 0: ctrl = ssd->newfolderbutton; break;
           case 1: ctrl = ssd->delbutton; break;
-          case 2: ctrl = ssd->initbutton; break;
+          case 2: ctrl = ssd->resetbutton; break;
           case 3: ctrl = ssd->logbutton; break;
           case 4: ctrl = ssd->okbutton; break;
         }
@@ -3041,30 +3041,61 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                     dlg_mark_clean(dlg);
                 }
             }
-        } else if (ssd->initbutton && ctrl == ssd->initbutton) {
+        } else if (ssd->resetbutton && ctrl == ssd->resetbutton) {
             /*
-             * cn: 恢复到「设置初始化快照」。快照在配置框每次打开时
-             * 自动确保存在（首次以当时的配置为基准），点击恢复需要
-             * 二次确认，并展示将回退的内容清单。
+             * cn: 「重置填写」—— 只把上方表单五个参数恢复到默认值，
+             * 会话历史条目本身一概不碰（不删、不改、不清空）。
+             *
+             * 顺序要紧：先复位表单，再取消列表选中，而且取消选中必须
+             * 放在过滤刷新之后。refresh_history(CN_NO_SELECT) 会把重建
+             * 前的选中行又选回去，若先取消就会被它复活；最后发一次
+             * LB_SETCURSEL(-1) 才是终态。直接发消息而不走
+             * select_history_entry，是为了不让取消动作反而回填表单。
              */
-            Conf *snap = conf_new();
-            char *changes = NULL;
-            bool go = false;
-            load_settings("SettingsSnapshot", snap);
-            if (!conf_equal(conf, snap))
-                changes = conf_describe_changes(conf, snap);
-            if (!changes) {
-                dlg_info_msg(dlg, "当前设置已与初始化快照一致。");
-            } else if (dlg_confirm_changes(dlg, "确认恢复", changes)) {
-                go = true;
+            {
+                /* 复位与控件同名的 Conf 值：主机名空、端口 22、SSH。 */
+                cn_history_refilling = true;
+                if (ssd->hostbox)
+                    dlg_editbox_set(ssd->hostbox, dlg, "");
+                conf_set_str(conf, CONF_host, "");
+                if (ssd->portbox)
+                    dlg_editbox_set(ssd->portbox, dlg, "22");
+                conf_set_int(conf, CONF_port, 22);
+                if (ssd->protradio) {
+                    conf_set_int(conf, CONF_protocol, PROT_SSH);
+                    dlg_refresh(ssd->protradio, dlg);
+                }
+                if (ssd->userbox)
+                    dlg_editbox_set(ssd->userbox, dlg, "");
+                conf_set_str(conf, CONF_username, "");
+
+                /*
+                 * 密码不进 Conf，存在 cmdline 槽位里；回填闸门要立起来，
+                 * 否则 dlg_editbox_set 发出的 EN_CHANGE 会被当成用户清空，
+                 * 虽然这次结果也是空，但 cn_password_cleared_by_user 的
+                 * 语义不能被程序重置悄悄改写。
+                 */
+                cn_passbox_refilling = true;
+                if (ssd->passbox)
+                    dlg_editbox_set(ssd->passbox, dlg, "");
+                cn_passbox_refilling = false;
+                cmdline_set_password(NULL);
+                cn_history_refilling = false;
+
+                /* 表单变了：刷新按钮可用态，并按新主机名过滤历史显示。 */
+                cn_session_buttons_changed(dlg, conf);
+                cn_filter_history_from_host(dlg, conf);
+
+                /* 滤波重建后可能恢复了旧选中，这里最后清一次，确保终态。 */
+                {
+                    int listid = ssd->listbox
+                        ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
+                    if (listid >= 0 && dlg_get_platform_window(dlg))
+                        SendDlgItemMessage((HWND)dlg_get_platform_window(dlg),
+                                           listid + 1, LB_SETCURSEL,
+                                           (WPARAM)-1, 0);
+                }
             }
-            if (go) {
-                conf_copy_into(conf, snap);
-                dlg_refresh(NULL, dlg);
-                dlg_mark_clean(dlg);
-            }
-            sfree(changes);
-            conf_free(snap);
         } else if (!ssd->midsession &&
                    ssd->loadkeybutton && ctrl == ssd->loadkeybutton) {
             /*
@@ -4355,14 +4386,14 @@ void setup_config_box(struct controlbox *b, bool midsession,
                                          HELPCTX(session_saved),
                                          sessionsaver_handler, P(ssd));
         ssd->delbutton->column = 1;
-        /* cn: 一键恢复到设置初始化快照（快照由配置框打开时自动建立）。
+        /* cn: 「重置填写」—— 只清空表单五项参数；会话历史条目一律不动。
          * 按钮贴历史列表框底边（cn_style_snapshot_buttons 定位），
          * 尺寸与删除键一致；字体小一号保证五个字完整显示。 */
-        ssd->initbutton = ctrl_pushbutton(s, "初始化设置", NO_SHORTCUT,
+        ssd->resetbutton = ctrl_pushbutton(s, "重置填写", NO_SHORTCUT,
                                           HELPCTX(no_help),
                                           sessionsaver_handler, P(ssd));
-        ssd->initbutton->column = 1;
-        ssd->initbutton->button.cn_smallfont = true;
+        ssd->resetbutton->column = 1;
+        ssd->resetbutton->button.cn_smallfont = true;
         /*
          * cn: 「记录日志」—— 一次性开关，只对本次连接生效。
          *
@@ -4371,7 +4402,7 @@ void setup_config_box(struct controlbox *b, bool midsession,
          * SetFocus(treeview) 抢走，蓝框消失后光看文字容易忽略状态；
          * 复选框自带勾选态，不依赖焦点也能一眼看出开没开。
          *
-         * 位置在「删除」正下方、「初始化设置」上方（三者竖排在历史列表
+         * 位置在「删除」正下方、「重置填写」上方（三者竖排在历史列表
          * 右侧那一列，具体像素位置由 cn_style_snapshot_buttons 钉）。
          * 勾选只改意图，不写 Conf、不点亮保存按钮 —— 这是「一次性」的
          * 全部含义，因此用自有 handler 而非 conf_checkbox_handler。
