@@ -142,6 +142,16 @@ static bool cn_text_is(const wchar_t *text, const char *utf8)
     return match;
 }
 
+/*
+ * cn: 底部按钮行的文字循环用的是「前缀匹配」，复选框若以「保存」开头
+ * （「保存会话」）会被误认成「保存」按钮拽到底部按钮行 —— 这正是
+ * 「保存会话」跑到「退出」旁边的真凶。用按钮样式位把复选框排除掉。
+ */
+static bool cn_is_checkbox(HWND h)
+{
+    return (GetWindowLong(h, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX;
+}
+
 static HWND cn_find_button(HWND hwnd, const char *prop, const char *label)
 {
     HWND h = NULL;
@@ -259,53 +269,62 @@ static void cn_style_snapshot_buttons(HWND hwnd)
         SetWindowPos(hinit, NULL, p2.x, p2.y + dy_bottom, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
         /*
-         * cn: 「记录日志」和「保存会话」两个复选框上下排布在删除与
-         * 重置填写之间的空档里。原先只有日志框时它独占中点；现在两框
-         * 平分：日志框落在空档上三分点，保存会话落在下三分点。
-         * 高度都用各自 rect 的原始尺寸算（SetWindowPos 不改高度），
-         * 复选框不参与按钮式缩放，按布局给的原尺寸铺满该列即可。
+         * cn: 「记录日志」和「保存会话」两个复选框作为一个整体排布在
+         * 删除与重置填写之间的空档里。
+         *
+         * 关键：不要分别按空档算各自位置（那会把两框拆散，一个留在中段、
+         * 一个掉到底部按钮行）。两框在布局系统里本就是同一列、上下紧邻，
+         * 这里只读取它们当前的相对位置，整体平移到空档中央 —— 相对间距
+         * 保持不变，也就不会分裂。
          */
         if (hlog || hlog2) {
-            int init_top = p2.y + dy_bottom;
-            int avail = (init_top - del_bottom);
-            int hh_log = 0, hh_log2 = 0;
+            RECT rlog = {0}, rlog2 = {0};
+            POINT pl = {0}, pl2 = {0};
+            int top, bottom, height, slot_top, slot_h, shift;
+            HWND first, second;
+            int x_first, y_first, x_second, y_second;
 
+            /* 全部转成客户区坐标再算，绝不能屏幕坐标与客户区坐标混用。 */
             if (hlog) {
-                RECT rlog;
                 GetWindowRect(hlog, &rlog);
-                hh_log = rlog.bottom - rlog.top;
-            }
-            if (hlog2) {
-                RECT rlog2;
-                GetWindowRect(hlog2, &rlog2);
-                hh_log2 = rlog2.bottom - rlog2.top;
-            }
-            /* 两框之间及与上下按钮之间留 2px 呼吸位，避免贴边。 */
-            int total = hh_log + hh_log2 + 4;
-            int slack = avail - total;
-            if (slack < 0)
-                slack = 0;
-            int y = del_bottom + slack / 3;
-
-            if (hlog) {
-                POINT pl = { 0, 0 };
-                RECT rlog;
-                GetWindowRect(hlog, &rlog);
-                pl.x = rlog.left;
+                pl.x = rlog.left; pl.y = rlog.top;
                 ScreenToClient(hwnd, &pl);
-                SetWindowPos(hlog, NULL, pl.x, y, 0, 0,
-                             SWP_NOSIZE | SWP_NOZORDER);
-                y += hh_log + 2;
             }
             if (hlog2) {
-                POINT pl2 = { 0, 0 };
-                RECT rlog2;
                 GetWindowRect(hlog2, &rlog2);
-                pl2.x = rlog2.left;
+                pl2.x = rlog2.left; pl2.y = rlog2.top;
                 ScreenToClient(hwnd, &pl2);
-                SetWindowPos(hlog2, NULL, pl2.x, y, 0, 0,
-                             SWP_NOSIZE | SWP_NOZORDER);
             }
+            int hh1 = hlog ? rlog.bottom - rlog.top : 0;
+            int hh2 = hlog2 ? rlog2.bottom - rlog2.top : 0;
+
+            /* 谁在上谁在下按当前位置定，不硬编码顺序。 */
+            if (!hlog2 || (!hlog && hlog2) || pl.y <= pl2.y) {
+                first = hlog; second = hlog2;
+                x_first = pl.x; y_first = pl.y;
+                x_second = pl2.x; y_second = pl2.y;
+                top = pl.y;
+                bottom = pl2.y + hh2;
+            } else {
+                first = hlog2; second = hlog;
+                x_first = pl2.x; y_first = pl2.y;
+                x_second = pl.x; y_second = pl.y;
+                top = pl2.y;
+                bottom = pl.y + hh1;
+            }
+            height = bottom - top;
+
+            /* 空档范围（客户区 y）：删除底 → 重置填写顶。 */
+            slot_top = del_bottom + 4;
+            slot_h = (p2.y + dy_bottom) - slot_top - 4;
+            shift = slot_top + (slot_h - height) / 2 - top;
+
+            if (first)
+                SetWindowPos(first, NULL, x_first, y_first + shift, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER);
+            if (second)
+                SetWindowPos(second, NULL, x_second, y_second + shift, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER);
         }
 
         /*
@@ -344,10 +363,11 @@ static void cn_style_snapshot_buttons(HWND hwnd)
             while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
                 wchar_t text[64];
                 GetWindowTextW(h, text, lenof(text));
-                if (cn_text_is(text, "保存") ||
-                    cn_text_is(text, "文件传输") ||
-                    cn_text_is(text, "连接") ||
-                    cn_text_is(text, "退出")) {
+                if (!cn_is_checkbox(h) &&
+                    (cn_text_is(text, "保存") ||
+                     cn_text_is(text, "文件传输") ||
+                     cn_text_is(text, "连接") ||
+                     cn_text_is(text, "退出"))) {
                     RECT rb;
                     if (!GetWindowRect(h, &rb))
                         continue;
@@ -370,7 +390,7 @@ static void cn_style_snapshot_buttons(HWND hwnd)
             while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
                 wchar_t text[64];
                 GetWindowTextW(h, text, lenof(text));
-                if (cn_text_is(text, "保存")) {
+                if (!cn_is_checkbox(h) && cn_text_is(text, "保存")) {
                     hsave = h;
                     break;
                 }
