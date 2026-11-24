@@ -325,6 +325,18 @@ static void cn_style_snapshot_buttons(HWND hwnd)
             if (second)
                 SetWindowPos(second, NULL, x_second, y_second + shift, 0, 0,
                              SWP_NOSIZE | SWP_NOZORDER);
+            /*
+             * cn: 定时器会多轮微调位置，反复 SetWindowPos 可能让复选框
+             * 留下半帧残影（看着像边框毛刺）。每次定位后强制完整重绘一次。
+             */
+            if (first) {
+                InvalidateRect(first, NULL, true);
+                UpdateWindow(first);
+            }
+            if (second) {
+                InvalidateRect(second, NULL, true);
+                UpdateWindow(second);
+            }
         }
 
         /*
