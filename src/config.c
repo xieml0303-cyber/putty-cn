@@ -493,6 +493,14 @@ static void cn_refresh_userbox(dlgparam *dlg);
 static int cn_session_logtype_request;
 static char *cn_session_logfile_request;
 
+/*
+ * cn: 「保存会话」的意图槽位。默认 true —— 主人要求默认勾选，
+ * 与加这个复选框之前的行为完全一致。取消勾选后，本次连接或文件
+ * 传输不写「已保存的会话」。它和日志开关一样是「一次性」意图：
+ * 不进 Conf、不写注册表、不点亮保存按钮，每次打开配置框都回到默认。
+ */
+static bool cn_save_session_request = true;
+
 static void config_host_handler(dlgcontrol *ctrl, dlgparam *dlg,
                                 void *data, int event)
 {
@@ -963,6 +971,16 @@ void cn_reset_log_request(void)
 }
 
 /*
+ * cn: 「保存会话」意图复位。do_config 入口调用，保证每次打开配置框
+ * 都回到默认勾选（true）——否则上一轮取消勾选后关窗，下一轮打开仍
+ * 停在未勾选，与「默认勾起」的要求相悖。
+ */
+void cn_reset_save_session_request(void)
+{
+    cn_save_session_request = true;
+}
+
+/*
  * cn: 按历史条目里记的开关状态，把「记录日志」意图置位或清掉。
  *
  * 回填走的仍是静态槽位，不碰 Conf 的 logtype —— 用户配置保持干净，
@@ -1116,6 +1134,25 @@ static void cn_session_logcheckbox_handler(dlgcontrol *ctrl, dlgparam *dlg,
     } else if (event == EVENT_REFRESH) {
         dlg_checkbox_set(ctrl, dlg, cn_session_logtype_request != 0);
     }
+}
+
+/*
+ * cn: 「保存会话」复选框。与日志框同款的一次性开关：只改意图槽位，
+ * 不碰 Conf，因此不进改动清单、不触发保存按钮。默认勾选由槽位初值
+ * （true）决定；切页重建控件时按槽位恢复勾选态。
+ * 勾选态落定后把焦点交还分类树，避免虚线焦点框的观感问题（同日志框）。
+ */
+static void cn_session_savecheckbox_handler(dlgcontrol *ctrl, dlgparam *dlg,
+                                            void *data, int event)
+{
+    (void)data;                 /* 开关不读写 Conf */
+
+    if (event == EVENT_VALCHANGE)
+        cn_save_session_request = dlg_checkbox_get(ctrl, dlg);
+    else if (event == EVENT_REFRESH)
+        dlg_checkbox_set(ctrl, dlg, cn_save_session_request);
+    if (event == EVENT_VALCHANGE && dlg->focus_treeview)
+        dlg->focus_treeview(dlg);
 }
 
 /*
@@ -1620,6 +1657,7 @@ struct sessionsaver_data {
     dlgcontrol *savebutton, *delbutton;
     dlgcontrol *resetbutton;    /* cn: 只重置表单填写（不动会话历史条目） */
     dlgcontrol *logbutton;      /* cn: 本次连接记录会话日志（复选框） */
+    dlgcontrol *savebutton2;    /* cn: 本次是否写入已保存会话（复选框，默认勾选） */
     dlgcontrol *loadkeybutton;  /* cn: 凭据框右侧的「载入密钥」 */
     dlgcontrol *protradio;      /* cn: 「连接类型」单选组，历史条目回填协议后要刷新 */
     /*
@@ -2407,6 +2445,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
         { 1, "cn_btn_delete" },
         { 2, "cn_btn_reset" },
         { 3, "cn_btn_log" },
+        { 5, "cn_btn_savesession" },
         /*
          * cn: 「连接 / 应用」按钮也打标记。自动化测试要能可靠地点到它
          * ——它是 isdefault，按文本找又会撞上 ANSI 控件取文本的老问题。
@@ -2428,6 +2467,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
           case 1: ctrl = ssd->delbutton; break;
           case 2: ctrl = ssd->resetbutton; break;
           case 3: ctrl = ssd->logbutton; break;
+          case 5: ctrl = ssd->savebutton2; break;
           case 4: ctrl = ssd->okbutton; break;
         }
         if (!ctrl)
@@ -3167,13 +3207,19 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                 }
             }
             if (conf_launchable(conf)) {
-                add_recent_conn(conf_get_str(conf, CONF_host),
-                                conf_get_int(conf, CONF_port),
-                                conf_get_str_ambi(conf, CONF_username, NULL),
-                                cn_password_for_history(),
-                                conf_get_int(conf, CONF_protocol),
-                                cn_session_logtype_request != 0);
-                cn_adopt_current_folder(ssd, conf);
+                /*
+                 * cn: 「保存会话」未勾选时本次不写入历史，也不做目录归档。
+                 * 勾选（默认）时行为与加复选框之前完全一致。
+                 */
+                if (cn_save_session_request) {
+                    add_recent_conn(conf_get_str(conf, CONF_host),
+                                    conf_get_int(conf, CONF_port),
+                                    conf_get_str_ambi(conf, CONF_username, NULL),
+                                    cn_password_for_history(),
+                                    conf_get_int(conf, CONF_protocol),
+                                    cn_session_logtype_request != 0);
+                    cn_adopt_current_folder(ssd, conf);
+                }
             }
             /*
              * 就地打开传输窗口：配置框保持显示，加载动画转完（传输窗口
@@ -3377,7 +3423,8 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                  * the neighbouring box is a baud rate rather than a
                  * port number.
                  */
-                if (conf_get_int(conf, CONF_protocol) != PROT_SERIAL) {
+                if (conf_get_int(conf, CONF_protocol) != PROT_SERIAL &&
+                    cn_save_session_request) {
                     add_recent_conn(conf_get_str(conf, CONF_host),
                                     conf_get_int(conf, CONF_port),
                                     conf_get_str_ambi(conf, CONF_username, NULL),
@@ -4411,11 +4458,23 @@ void setup_config_box(struct controlbox *b, bool midsession,
                                        HELPCTX(logging_main),
                                        cn_session_logcheckbox_handler, P(ssd));
         ssd->logbutton->column = 1;
+        /*
+         * cn: 「保存会话」—— 默认勾选，与加框之前行为一致；取消勾选后
+         * 本次连接/文件传输不写入「已保存的会话」。同日志框一样是一次性
+         * 意图，不写 Conf、不触发保存按钮，只由 handler 改意图槽位。
+         * 位置紧跟在「记录日志」下方（dialog.c 的布局函数钉）。
+         */
+        ssd->savebutton2 = ctrl_checkbox(s, "保存会话", NO_SHORTCUT,
+                                         HELPCTX(no_help),
+                                         cn_session_savecheckbox_handler,
+                                         P(ssd));
+        ssd->savebutton2->column = 1;
     } else {
         /* Disable the Delete button mid-session too, for UI consistency. */
         ssd->newfolderbutton = NULL;
         ssd->delbutton = NULL;
         ssd->logbutton = NULL;
+        ssd->savebutton2 = NULL;
     }
     ctrl_columns(s, 1, 100);
     /*

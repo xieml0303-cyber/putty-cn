@@ -163,12 +163,13 @@ static HWND cn_find_button(HWND hwnd, const char *prop, const char *label)
 
 static void cn_style_snapshot_buttons(HWND hwnd)
 {
-    HWND hdel, hinit, hlist = NULL, hlog, hnew;
+    HWND hdel, hinit, hlist = NULL, hlog, hlog2, hnew;
     HWND h = 0;
 
     hdel = cn_find_button(hwnd, "cn_btn_delete", "删除");
     hinit = cn_find_button(hwnd, "cn_btn_reset", "重置填写");
     hlog = cn_find_button(hwnd, "cn_btn_log", "记录日志");
+    hlog2 = cn_find_button(hwnd, "cn_btn_savesession", "保存会话");
     hnew = cn_find_button(hwnd, "cn_btn_newfolder", "新目录");
     if (!hdel || !hinit)
         return;
@@ -258,26 +259,53 @@ static void cn_style_snapshot_buttons(HWND hwnd)
         SetWindowPos(hinit, NULL, p2.x, p2.y + dy_bottom, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
         /*
-         * cn: 「记录日志」夹在两者正中间。删除已贴列表顶（有「新目录」
-         * 时它下面再压一个按钮）、重置填写贴列表底，取两者中间的空档
-         * 放中点即可。高度都用各自 rect 的原始尺寸算（SetWindowPos 不
-         * 改高度，所以屏幕坐标差就等于客户区高度差）。
+         * cn: 「记录日志」和「保存会话」两个复选框上下排布在删除与
+         * 重置填写之间的空档里。原先只有日志框时它独占中点；现在两框
+         * 平分：日志框落在空档上三分点，保存会话落在下三分点。
+         * 高度都用各自 rect 的原始尺寸算（SetWindowPos 不改高度），
+         * 复选框不参与按钮式缩放，按布局给的原尺寸铺满该列即可。
          */
-        if (hlog) {
-            RECT rlog;
-            POINT pl = { 0, 0 };
+        if (hlog || hlog2) {
             int init_top = p2.y + dy_bottom;
-            int gap, hh;
+            int avail = (init_top - del_bottom);
+            int hh_log = 0, hh_log2 = 0;
 
-            GetWindowRect(hlog, &rlog);
-            pl.x = rlog.left;
-            ScreenToClient(hwnd, &pl);
-            hh = rlog.bottom - rlog.top;
-            gap = (init_top - del_bottom) - hh;
-            if (gap < 0)
-                gap = 0;
-            SetWindowPos(hlog, NULL, pl.x, del_bottom + gap / 2, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER);
+            if (hlog) {
+                RECT rlog;
+                GetWindowRect(hlog, &rlog);
+                hh_log = rlog.bottom - rlog.top;
+            }
+            if (hlog2) {
+                RECT rlog2;
+                GetWindowRect(hlog2, &rlog2);
+                hh_log2 = rlog2.bottom - rlog2.top;
+            }
+            /* 两框之间及与上下按钮之间留 2px 呼吸位，避免贴边。 */
+            int total = hh_log + hh_log2 + 4;
+            int slack = avail - total;
+            if (slack < 0)
+                slack = 0;
+            int y = del_bottom + slack / 3;
+
+            if (hlog) {
+                POINT pl = { 0, 0 };
+                RECT rlog;
+                GetWindowRect(hlog, &rlog);
+                pl.x = rlog.left;
+                ScreenToClient(hwnd, &pl);
+                SetWindowPos(hlog, NULL, pl.x, y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER);
+                y += hh_log + 2;
+            }
+            if (hlog2) {
+                POINT pl2 = { 0, 0 };
+                RECT rlog2;
+                GetWindowRect(hlog2, &rlog2);
+                pl2.x = rlog2.left;
+                ScreenToClient(hwnd, &pl2);
+                SetWindowPos(hlog2, NULL, pl2.x, y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER);
+            }
         }
 
         /*
@@ -1685,6 +1713,8 @@ bool do_config(Conf *conf)
      * 按钮显示与实际意图对不上。
      */
     cn_reset_log_request();
+    /* cn: 「保存会话」勾选态同样复位，每次打开配置框都默认勾选。 */
+    cn_reset_save_session_request();
     /* cn: enable unsaved-changes tracking for the startup config box,
      * so the save button is dirty-gated and closing prompts with the
      * change list. */

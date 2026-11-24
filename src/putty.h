@@ -2054,6 +2054,11 @@ int cn_take_log_request(char **path_out);
  */
 void cn_reset_log_request(void);
 /*
+ * cn: 「保存会话」意图复位为默认勾选。do_config 入口调用，
+ * 保证每次打开配置框都从勾选态开始（一次性开关，不写 Conf）。
+ */
+void cn_reset_save_session_request(void);
+/*
  * cn: 把「记录日志」意图写进窗口自己那份 Conf（在 log_init 之前调用）。
  * 不动用户的持久化配置，因此只影响本次连接。
  */
