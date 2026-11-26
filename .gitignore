@@ -22,6 +22,12 @@ build*/
 installer/output/
 dist/deploy-result.txt
 dist/*.exe
+# dist 里其余都是运行时/自检写出的日志与探针，不随源码入库（2026-11-26）
+dist/*.txt
+dist/*.log
+# 根目录 sftp 日志与 tmp 排查产物（临时脚本/日志/转储），不入库
+sftp-log.txt
+tmp/
 # 崩溃取证工具运行时写到 exe 同目录的日志，属运行时产物
 cn-trace.log
 
