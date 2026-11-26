@@ -1337,6 +1337,27 @@ static void cn_header_click(HWND header, int col)
     (void)list;
 }
 
+/*
+ * cn: 切换目录后把那一侧的排序复位成默认（名称升序）。
+ *
+ * 主人 2026-11-26 要求：切目录时「筛选条件」要清掉。这里的排序状态
+ * 就是唯一的筛选条件——上一目录里选的「按大小」不该带到新目录。
+ * 只重置被切换的那一侧，另一栏各记各的，互不干扰（与列头点击一致）。
+ * 列头箭头由重画刷新，不需要手动改文字。
+ */
+static void cn_reset_sort_for_dir(SftpWin *sw, bool remote)
+{
+    if (remote)
+        sw->sort_col_remote = 0, sw->sort_asc_remote = true;
+    else
+        sw->sort_col_local = 0, sw->sort_asc_local = true;
+
+    HWND list = remote ? sw->remote_list : sw->local_list;
+    HWND header = list ? (HWND)SendMessageW(list, LVM_GETHEADER, 0, 0) : NULL;
+    if (header)
+        InvalidateRect(header, NULL, TRUE);
+}
+
 static void cn_fill_list(SftpWin *sw, HWND list, SftpEntry *entries,
                          size_t count, bool remote)
 {
@@ -1352,42 +1373,42 @@ static void cn_fill_list(SftpWin *sw, HWND list, SftpEntry *entries,
 
     ListView_DeleteAllItems(list);
 
-    /* 目录在前、文件在后，同类按名字排序，和资源管理器一致。 */
-    for (int pass = 0; pass < 2; pass++) {
-        for (size_t i = 0; i < count; i++) {
-            if ((int)entries[i].is_dir != (pass == 0))
-                continue;
-
-            /*
-             * 本地文件名来自 Win32 宽字符 API，转成多字节时统一用
-             * UTF-8（与 sftp_local_list、filename_* 的约定一致）。
-             *
-             * 远端文件名同样是 UTF-8：SFTP 协议里的路径是没有声明编码
-             * 的原始字节串，主流服务端（OpenSSH 等）按 UTF-8 存。若按
-             * 系统代码页解，中文系统上等于拿 GBK 去啃 UTF-8 字节 —— 这类
-             * 非法序列会被 MultiByteToWideChar 替换成 U+FFFD，中文名全
-             * 成方块或问号。两侧统一按 UTF-8 解。
-             */
-            wchar_t *wname = dup_mb_to_wc(CP_UTF8,
-                                          entries[i].name);
-            wchar_t szbuf[32], tbuf[64];
-            if (entries[i].is_dir)
-                wcscpy(szbuf, L"");
-            else {
-                cn_format_size(entries[i].size, szbuf, lenof(szbuf));
-                (void)remote;
-            }
-            cn_format_time(entries[i].mtime, tbuf, lenof(tbuf));
-
-            /* 第一列（名称）随行插入；后两列用 SETITEMTEXT 补。 */
-            int idx = cn_list_insert_item(list, ListView_GetItemCount(list),
-                                          wname,
-                                          (LPARAM)entries[i].is_dir,
-                                          cn_icon_for(sw, entries[i].is_dir));
-            cn_list_set_text(list, idx, 1, szbuf);
-            cn_list_set_text(list, idx, 2, tbuf);
-            sfree(wname);
+    /*
+     * 按 cn_sort_entries 排好的顺序单趟填充，不再自己分「目录一遍、
+     * 文件一遍」——那会把排序结果整个覆盖掉（2026-11-26 实测：自检
+     * 全绿但界面没变化，真凶就是这里）。文件/目录谁在前完全由比较器
+     * 按当前列决定：名称列目录在前，大小列文件在前，时间列混合排。
+     */
+    for (size_t i = 0; i < count; i++) {
+        /*
+         * 本地文件名来自 Win32 宽字符 API，转成多字节时统一用
+         * UTF-8（与 sftp_local_list、filename_* 的约定一致）。
+         *
+         * 远端文件名同样是 UTF-8：SFTP 协议里的路径是没有声明编码的
+         * 原始字节串，主流服务端（OpenSSH 等）按 UTF-8 存。若按
+         * 系统代码页解，中文系统上等于拿 GBK 去啃 UTF-8 字节 —— 这类
+         * 非法序列会被 MultiByteToWideChar 替换成 U+FFFD，中文名全
+         * 成方块或问号。两侧统一按 UTF-8 解。
+         */
+        wchar_t *wname = dup_mb_to_wc(CP_UTF8,
+                                      entries[i].name);
+        wchar_t szbuf[32], tbuf[64];
+        if (entries[i].is_dir)
+            wcscpy(szbuf, L"");
+        else {
+            cn_format_size(entries[i].size, szbuf, lenof(szbuf));
+            (void)remote;
         }
+        cn_format_time(entries[i].mtime, tbuf, lenof(tbuf));
+
+        /* 第一列（名称）随行插入；后两列用 SETITEMTEXT 补。 */
+        int idx = cn_list_insert_item(list, ListView_GetItemCount(list),
+                                      wname,
+                                      (LPARAM)entries[i].is_dir,
+                                      cn_icon_for(sw, entries[i].is_dir));
+        cn_list_set_text(list, idx, 1, szbuf);
+        cn_list_set_text(list, idx, 2, tbuf);
+        sfree(wname);
     }
 }
 
@@ -6489,10 +6510,12 @@ static void cn_enter_dir(SftpWin *sw, bool remote, int idx)
         if (remote) {
             sfree(sw->remotedir);
             sw->remotedir = path;
+            cn_reset_sort_for_dir(sw, true);
             cn_refresh_remote(sw);
         } else {
             sfree(sw->localdir);
             sw->localdir = path;
+            cn_reset_sort_for_dir(sw, false);
             cn_refresh_local(sw);
         }
         sfree(name);
@@ -6505,11 +6528,13 @@ static void cn_go_up(SftpWin *sw, bool remote)
         char *up = cn_path_parent(sw->remotedir, true);
         sfree(sw->remotedir);
         sw->remotedir = up;
+        cn_reset_sort_for_dir(sw, true);
         cn_refresh_remote(sw);
     } else {
         char *up = cn_path_parent(sw->localdir, false);
         sfree(sw->localdir);
         sw->localdir = up;
+        cn_reset_sort_for_dir(sw, false);
         cn_refresh_local(sw);
     }
 }
@@ -8779,6 +8804,7 @@ static LRESULT CALLBACK cn_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
             }
             sfree(sw->localdir);
             sw->localdir = desktop;
+            cn_reset_sort_for_dir(sw, false);
             cn_refresh_local(sw);
             break;
           }
@@ -10792,6 +10818,39 @@ void sftp_selftest_window(Conf *conf)
             SW_CHECK(e[0].mtime == 4000 && e[5].mtime == 100,
                      "时间降序首项为最新");
         }
+
+        /*
+         * 填充顺序验证（2026-11-26 补）：上面只测了排序函数，漏了
+         * cn_fill_list 曾有一处「目录填一遍、文件再填一遍」把排序结果
+         * 整个覆盖，导致自检全绿而界面没变化。这里真把条目填进列表，
+         * 再逐行读回 is_dir，确认大小列下文件确实排在目录前面。
+         */
+        {
+            SftpEntry e[6];
+            for (int i = 0; i < 6; i++) {
+                e[i].name = (char *)names[i];
+                e[i].is_dir = dirs[i];
+                e[i].size = sizes[i];
+                e[i].mtime = times[i];
+            }
+            the_sftpwin->sort_col_local = 1;
+            the_sftpwin->sort_asc_local = true;
+            cn_fill_list(the_sftpwin, the_sftpwin->local_list, e, 6, false);
+            SW_CHECK(ListView_GetItemCount(the_sftpwin->local_list) == 6,
+                     "填充顺序自检：列表项数正确");
+            {
+                bool ok = true;
+                int n = ListView_GetItemCount(the_sftpwin->local_list);
+                bool seen_dir = false;
+                for (int i = 0; i < n; i++) {
+                    bool is_dir = cn_list_item_is_dir(
+                        the_sftpwin->local_list, i);
+                    if (is_dir) seen_dir = true;
+                    else if (seen_dir) ok = false; /* 目录后不该再出现文件 */
+                }
+                SW_CHECK(ok, "大小列填充后文件在目录上方");
+            }
+        }
     }
 
     /*
@@ -10847,6 +10906,19 @@ void sftp_selftest_window(Conf *conf)
                      sw->sort_asc_remote == savedasc,
                      "点本地列头不影响远端排序状态");
             (void)hr;
+
+            /*
+             * cn: 切目录要清掉排序（主人 2026-11-26）。把本地侧先切到
+             * 大小列，再调复位函数，应回到名称升序；远端侧状态不动。
+             */
+            sw->sort_col_local = 1;
+            sw->sort_asc_local = false;
+            cn_reset_sort_for_dir(sw, false);
+            SW_CHECK(sw->sort_col_local == 0 && sw->sort_asc_local,
+                     "切目录后本地排序复位为名称升序");
+            SW_CHECK(sw->sort_col_remote == saved &&
+                     sw->sort_asc_remote == savedasc,
+                     "切本地目录不影响远端排序状态");
         }
     }
 
