@@ -1167,9 +1167,14 @@ static int cn_icon_for(SftpWin *sw, bool is_dir)
  * 排（file2 在 file10 前面）、中文按拼音排。自己写 strcmp 会把 10 排
  * 到 2 前面，中文更是按 UTF-8 字节排到天边去，完全没法用。
  *
- * 目录优先只在「按名称排序」时生效。按大小或时间排的时候，目录那些
- * 0 大小、固定时间戳会把真实文件挤到一边，反而挡住用户想看的东西，
- * 所以那种情况下目录不特殊对待，一起参与排序。
+ * 目录优先在「按名称」和「按大小」两列都生效，且不受升降序影响 ——
+ * 反转只作用于同类内部。名称列沿用 StrCmpLogicalW 的自然序。
+ *
+ * 按大小排序时目录的大小通常是 0，若让它参与数值比较，升序会全挤到
+ * 顶端、降序又全沉到底，文件被割裂得七零八落（主人 2026-11-26 实测反馈）。
+ * 资源管理器按大小排也是目录恒在文件上方，这里对齐那个行为：先按
+ * 目录/文件分组，组内才按大小、名称排。时间列维持原样 —— 目录的固定
+ * 时间戳更有意义，特殊对待反而挡住想看的东西。
  *
  * qsort 没法传上下文，用文件静态变量带参。调用都在主线程、不会重入。
  */
@@ -1191,8 +1196,12 @@ static int cn_sort_cmp(const void *pa, const void *pb)
     const SftpEntry *b = (const SftpEntry *)pb;
     int r;
 
-    /* 按名称排序时目录恒在前，方向反转也不翻 —— 反转只作用于同类 */
-    if (cn_sort_ctx.col == 0 && a->is_dir != b->is_dir)
+    /*
+     * 名称列、大小列都让目录恒在前，方向反转也不翻 —— 反转只作用于同类。
+     * 时间列不特殊对待，目录和文件按时间一起排。
+     */
+    if ((cn_sort_ctx.col == 0 || cn_sort_ctx.col == 1) &&
+        a->is_dir != b->is_dir)
         return a->is_dir ? -1 : 1;
 
     switch (cn_sort_ctx.col) {
@@ -10738,7 +10747,11 @@ void sftp_selftest_window(Conf *conf)
             }
         }
 
-        /* 按大小升序：目录不再特殊对待，一起参与，10 最小排最前。 */
+        /*
+         * 按大小排序：目录恒在文件上方，升降序都不翻。组内才按大小，
+         * 主键相同用名称兜底。这条是主人 2026-11-26 的要求：原来目录
+         * 大小是 0，降序时全沉到底、升序时全挤到顶，文件被割裂。
+         */
         {
             SftpEntry e[6];
             for (int i = 0; i < 6; i++) {
@@ -10748,11 +10761,15 @@ void sftp_selftest_window(Conf *conf)
                 e[i].mtime = times[i];
             }
             cn_sort_entries(e, 6, 1, true, false);
-            SW_CHECK(e[0].size == 0 && e[1].size == 0 && e[2].size == 10,
-                     "大小升序按数值排列（目录不特殊）");
+            SW_CHECK(e[0].is_dir && e[1].is_dir && !e[2].is_dir,
+                     "大小升序目录恒在文件上方");
+            SW_CHECK(e[2].size == 10 && e[5].size == 300,
+                     "大小升序文件段按大小排列");
             cn_sort_entries(e, 6, 1, false, false);
-            SW_CHECK(e[5].size == 0 && e[0].size == 300,
-                     "大小降序首项为最大");
+            SW_CHECK(e[0].is_dir && e[1].is_dir && !e[2].is_dir,
+                     "大小降序目录仍在文件上方（反向断言）");
+            SW_CHECK(e[2].size == 300 && e[5].size == 10,
+                     "大小降序文件段按大小反向排列");
         }
 
         /* 按时间升序：100 最小排最前，降序则 4000 最前。 */
