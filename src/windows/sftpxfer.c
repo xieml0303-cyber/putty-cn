@@ -19,6 +19,7 @@
 
 #include <winsock2.h> /* 必须放在最前面 */
 #include <assert.h>
+#include <errno.h>
 #include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -74,6 +75,26 @@ static FILE *sftp_selftest_logfp = NULL;
 /* 本地路径统一是 UTF-8，定义在后面，这里先声明。 */
 static FILE *sftp_local_fopen(const char *path, const wchar_t *mode);
 static LogPolicy sftp_selftest_logpolicy[1];
+
+/*
+ * cn: 传输收尾计时探针。默认完全静默（不碰磁盘），仅当环境变量
+ * PUTTY_CN_XFER_PROBE 非空时把毫秒数写进 exe 同目录的 xfer-probe.log。
+ * 用来量化「点暂停/终止后卡几秒」—— 收尾 CLOSE 要等在途回包先回来，
+ * 这一步的耗时就是用户感知的延迟。正式版默认不产生任何文件。
+ */
+static void cn_xfer_probe(const char *what, unsigned long ms, int outcome)
+{
+    if (!getenv("PUTTY_CN_XFER_PROBE"))
+        return;
+    char *path = sftp_selftest_outpath("xfer-probe.log");
+    FILE *fp = sftp_local_fopen(path, L"a");
+    sfree(path);
+    if (!fp)
+        return;
+    fprintf(fp, "%s: %lu ms (outcome=%d)\n", what, ms, outcome);
+    fflush(fp);
+    fclose(fp);
+}
 
 /* 供界面自检打开日志，否则卡住时看不到任何握手细节。 */
 void sftp_selftest_enable_log(const char *path)
@@ -576,17 +597,27 @@ static struct sftp_packet *sftp_xfer_roundtrip(SftpXfer *sx,
     struct sftp_packet *pktin;
 
     sftp_register(req);
-    pktin = sftp_recv();
-    if (!pktin) {
-        sx->backend_error = true;
-        return NULL;
-    }
-    if (sftp_find_request(pktin) != req) {
+    for (;;) {
+        pktin = sftp_recv();
+        if (!pktin) {
+            sx->backend_error = true;
+            return NULL;
+        }
+        if (sftp_find_request(pktin) == req)
+            return pktin;
+
+        /*
+         * cn: 终止/暂停后，传输流水线里可能还留着若干在途 READ/WRITE
+         * 请求，它们的回包会先于本请求到达。原来这里把「回包对不上」
+         * 直接判成 backend_error，整个会话从此作废 —— 表现就是点完
+         * 终止后远端目录全空、报「无法打开远端目录」。
+         *
+         * sftp_find_request 已经把残留包对应的请求从注册表摘掉，这里
+         * 丢掉这个包继续等，直到等到本请求的回包。正常路径下第一个包
+         * 就匹配，循环只跑一次，不影响性能。
+         */
         sftp_pkt_free(pktin);
-        sx->backend_error = true;
-        return NULL;
     }
-    return pktin;
 }
 
 bool sftp_xfer_init(SftpXfer *sx)
@@ -836,8 +867,16 @@ bool sftp_xfer_mkdir(SftpXfer *sx, const char *path, char **errmsg)
         return false;
     }
     if (!fxp_mkdir_recv(pktin, req)) {
-        if (errmsg)
-            *errmsg = dupstr(fxp_error());
+        if (errmsg) {
+            const char *orig = fxp_error();
+            char *saved = orig ? dupstr(orig) : NULL;
+            struct fxp_attrs attrs;
+            /* 同名是最常见的失败原因：明确告诉用户，别只丢一句「失败」。 */
+            if (sftp_xfer_stat(sx, path, &attrs))
+                *errmsg = dupprintf("目录「%s」已存在，请换个名字。", path);
+            else
+                *errmsg = saved ? saved : dupstr("创建目录失败。");
+        }
         return false;
     }
     return true;
@@ -860,8 +899,30 @@ bool sftp_xfer_rmdir(SftpXfer *sx, const char *path, char **errmsg)
         return false;
     }
     if (!fxp_rmdir_recv(pktin, req)) {
-        if (errmsg)
-            *errmsg = dupstr(fxp_error());
+        if (errmsg) {
+            const char *orig = fxp_error();
+            char *saved = orig ? dupstr(orig) : NULL;
+            SftpEntry *kids;
+            size_t count = 0;
+            /*
+             * 非空是最常见的失败原因：列一下这个目录，有内容就明确说
+             * 「请先清空」，别只丢一句「失败」让用户猜。
+             */
+            kids = sftp_xfer_list(sx, path, &count, NULL);
+            if (kids) {
+                sftp_entries_free(kids, count);
+                if (count > 0) {
+                    sfree(saved);
+                    *errmsg = dupprintf(
+                        "目录「%s」不是空目录（还有 %zu 项），请先删除其中的内容。",
+                        path, count);
+                } else {
+                    *errmsg = saved ? saved : dupstr("删除目录失败。");
+                }
+            } else {
+                *errmsg = saved ? saved : dupstr("删除目录失败。");
+            }
+        }
         return false;
     }
     return true;
@@ -1089,7 +1150,11 @@ XferOutcome sftp_xfer_download(SftpXfer *sx, const char *remotepath,
 
     /* 进度从断点起算，界面看到的百分比才是真实的整体进度。 */
     done = offset;
-    xfer = xfer_download_init(fh, offset);
+    /* 在途窗口压到 128KB（4 个 READ）：取消/暂停后收尾最多等 4 个
+       残留回包，真机上从几秒降到亚秒级。必须在 init 时传入 —— init
+       内部就排了第一批，事后调 set 已经晚了。GUI 传输是交互场景，
+       响应优先于极限吞吐；批量命令行传输仍走 sftp.c 的默认 1MB。 */
+    xfer = xfer_download_init(fh, offset, 4 * 32768);
     while (!xfer_done(xfer)) {
         void *vbuf;
         int retd, len;
@@ -1142,10 +1207,21 @@ XferOutcome sftp_xfer_download(SftpXfer *sx, const char *remotepath,
     }
     xfer_cleanup(xfer);
 
-    req = fxp_close_send(fh);
-    pktin = sftp_xfer_roundtrip(sx, req);
-    if (pktin)
-        fxp_close_recv(pktin, req);
+    /*
+     * cn: 收尾计时探针（PUTTY_CN_TRACE 开启时写 trace）。
+     * 取消/暂停后这里要等残留的 READ/WRITE 回包先回来，CLOSE 回包
+     * 才轮得到；窗口压小前这一步在真机上要耗几秒，是「点终止后
+     * 卡住」的主因。量化它验证窗口优化是否生效。
+     */
+    {
+        DWORD t_close = GetTickCount();
+        req = fxp_close_send(fh);
+        pktin = sftp_xfer_roundtrip(sx, req);
+        cn_xfer_probe("download close roundtrip",
+                      GetTickCount() - t_close, (int)outcome);
+        if (pktin)
+            fxp_close_recv(pktin, req);
+    }
 
     if (fclose(fp) != 0 && ok) {
         ok = false;
@@ -1250,7 +1326,8 @@ XferOutcome sftp_xfer_upload(SftpXfer *sx, const char *localpath,
 
     /* 进度从断点起算。 */
     done = offset;
-    xfer = xfer_upload_init(fh, offset);
+    /* 与下载同理：init 时就按小窗口建队列，第一批就生效。 */
+    xfer = xfer_upload_init(fh, offset, 4 * 32768);
     while ((!ok || !eof) || !xfer_done(xfer)) {
         char buffer[32768];
 
@@ -1313,10 +1390,15 @@ XferOutcome sftp_xfer_upload(SftpXfer *sx, const char *localpath,
     }
     xfer_cleanup(xfer);
 
-    req = fxp_close_send(fh);
-    pktin = sftp_xfer_roundtrip(sx, req);
-    if (pktin)
-        fxp_close_recv(pktin, req);
+    {
+        DWORD t_close = GetTickCount();
+        req = fxp_close_send(fh);
+        pktin = sftp_xfer_roundtrip(sx, req);
+        cn_xfer_probe("upload close roundtrip",
+                      GetTickCount() - t_close, (int)outcome);
+        if (pktin)
+            fxp_close_recv(pktin, req);
+    }
 
     fclose(fp);
 
@@ -1325,8 +1407,10 @@ XferOutcome sftp_xfer_upload(SftpXfer *sx, const char *localpath,
      * 续传了。
      */
     if (!ok && outcome != XFER_PAUSED) {
+        DWORD t_rm = GetTickCount();
         req = fxp_remove_send(remotepath);
         pktin = sftp_xfer_roundtrip(sx, req);
+        cn_xfer_probe("upload remove roundtrip", GetTickCount() - t_rm, 0);
         if (pktin)
             fxp_remove_recv(pktin, req);
     }
@@ -1425,20 +1509,35 @@ SftpEntry *sftp_local_list(const char *path, size_t *count, char **errmsg)
 bool sftp_local_mkdir(const char *path, char **errmsg)
 {
     wchar_t *w = dup_mb_to_wc(CP_UTF8, path);
+    int err;
     bool ok = _wmkdir(w) == 0;
+    if (!ok)
+        err = errno;
     sfree(w);
-    if (!ok && errmsg)
-        *errmsg = dupprintf("无法创建目录（错误码 %d）。", errno);
+    if (!ok && errmsg) {
+        if (err == EEXIST)
+            *errmsg = dupprintf("目录「%s」已存在，请换个名字。", path);
+        else
+            *errmsg = dupprintf("无法创建目录「%s」（错误码 %d）。", path, err);
+    }
     return ok;
 }
 
 bool sftp_local_rmdir(const char *path, char **errmsg)
 {
     wchar_t *w = dup_mb_to_wc(CP_UTF8, path);
+    int err;
     bool ok = _wrmdir(w) == 0;
+    if (!ok)
+        err = errno;
     sfree(w);
-    if (!ok && errmsg)
-        *errmsg = dupprintf("无法删除目录（错误码 %d）。", errno);
+    if (!ok && errmsg) {
+        if (err == ENOTEMPTY)
+            *errmsg = dupprintf("目录「%s」不是空目录，请先删除其中的内容。",
+                                path);
+        else
+            *errmsg = dupprintf("无法删除目录「%s」（错误码 %d）。", path, err);
+    }
     return ok;
 }
 

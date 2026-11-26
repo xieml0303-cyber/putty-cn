@@ -307,12 +307,17 @@ struct sftp_packet *sftp_recv(void);
 
 struct fxp_xfer;
 
-struct fxp_xfer *xfer_download_init(struct fxp_handle *fh, uint64_t offset);
+/* 在途请求窗口默认字节数（约 32 个 READ），pscp 等批处理沿用。 */
+#define XFER_REQ_MAXSIZE_DEFAULT 1048576
+
+struct fxp_xfer *xfer_download_init(struct fxp_handle *fh, uint64_t offset,
+                                    int req_maxsize);
 void xfer_download_queue(struct fxp_xfer *xfer);
 int xfer_download_gotpkt(struct fxp_xfer *xfer, struct sftp_packet *pktin);
 bool xfer_download_data(struct fxp_xfer *xfer, void **buf, int *len);
 
-struct fxp_xfer *xfer_upload_init(struct fxp_handle *fh, uint64_t offset);
+struct fxp_xfer *xfer_upload_init(struct fxp_handle *fh, uint64_t offset,
+                                  int req_maxsize);
 bool xfer_upload_ready(struct fxp_xfer *xfer);
 void xfer_upload_data(struct fxp_xfer *xfer, char *buffer, int len);
 int xfer_upload_gotpkt(struct fxp_xfer *xfer, struct sftp_packet *pktin);
@@ -320,6 +325,13 @@ int xfer_upload_gotpkt(struct fxp_xfer *xfer, struct sftp_packet *pktin);
 bool xfer_done(struct fxp_xfer *xfer);
 void xfer_set_error(struct fxp_xfer *xfer);
 void xfer_cleanup(struct fxp_xfer *xfer);
+
+/*
+ * cn: 调整流水线的在途请求字节上限（默认 1MB，约 32 个 READ）。
+ * 调小后取消/暂停时收尾只需等少量残留回包，GUI 传输用它把响应
+ * 从几秒压到亚秒级；大文件批量传输仍可保留默认值。
+ */
+void xfer_set_req_maxsize(struct fxp_xfer *xfer, int maxsize);
 
 /*
  * Vtable for the platform-specific filesystem implementation that

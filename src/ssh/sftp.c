@@ -1020,11 +1020,13 @@ void xfer_download_queue(struct fxp_xfer *xfer)
     }
 }
 
-struct fxp_xfer *xfer_download_init(struct fxp_handle *fh, uint64_t offset)
+struct fxp_xfer *xfer_download_init(struct fxp_handle *fh, uint64_t offset,
+                                    int req_maxsize)
 {
     struct fxp_xfer *xfer = xfer_init(fh, offset);
 
     xfer->eof = false;
+    xfer_set_req_maxsize(xfer, req_maxsize);   /* 第一批就按指定窗口排 */
     xfer_download_queue(xfer);
 
     return xfer;
@@ -1157,9 +1159,12 @@ bool xfer_download_data(struct fxp_xfer *xfer, void **buf, int *len)
         return false;
 }
 
-struct fxp_xfer *xfer_upload_init(struct fxp_handle *fh, uint64_t offset)
+struct fxp_xfer *xfer_upload_init(struct fxp_handle *fh, uint64_t offset,
+                                  int req_maxsize)
 {
     struct fxp_xfer *xfer = xfer_init(fh, offset);
+
+    xfer_set_req_maxsize(xfer, req_maxsize);
 
     /*
      * We set `eof' to 1 because this will cause xfer_done() to
@@ -1254,6 +1259,18 @@ int xfer_upload_gotpkt(struct fxp_xfer *xfer, struct sftp_packet *pktin)
         return -1;
 
     return 1;
+}
+
+/*
+ * cn: 调整在途请求字节上限。默认 1MB（32 个 READ），GUI 传输会调小，
+ * 让取消/暂停后收尾只需等少量残留回包。下限留一个 READ，避免为 0
+ * 时 xfer_download_queue 死循环（req_totalsize < 0 恒真）。
+ */
+void xfer_set_req_maxsize(struct fxp_xfer *xfer, int maxsize)
+{
+    if (maxsize < 32768)
+        maxsize = 32768;
+    xfer->req_maxsize = maxsize;
 }
 
 void xfer_cleanup(struct fxp_xfer *xfer)

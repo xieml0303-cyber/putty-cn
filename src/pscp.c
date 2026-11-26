@@ -814,7 +814,8 @@ int scp_send_filename(const char *name, uint64_t size, int permissions)
         }
         scp_sftp_fileoffset = 0;
         scp_sftp_xfer = xfer_upload_init(scp_sftp_filehandle,
-                                         scp_sftp_fileoffset);
+                                         scp_sftp_fileoffset,
+                                         XFER_REQ_MAXSIZE_DEFAULT);
         sfree(fullname);
         return 0;
     } else {
@@ -1482,7 +1483,8 @@ int scp_accept_filexfer(void)
         }
         scp_sftp_fileoffset = 0;
         scp_sftp_xfer = xfer_download_init(scp_sftp_filehandle,
-                                           scp_sftp_fileoffset);
+                                           scp_sftp_fileoffset,
+                                           XFER_REQ_MAXSIZE_DEFAULT);
         sfree(scp_sftp_currentname);
         return 0;
     } else {

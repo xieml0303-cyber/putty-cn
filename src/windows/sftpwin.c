@@ -122,6 +122,19 @@ typedef struct SftpWin {
      * 已完成的文件。
      */
     int xfer_state;
+    /*
+     * 用户已按下暂停/终止，传输正在收尾。此标志在按钮点击的瞬间置位，
+     * 让 progress 回调立刻停止写进度数字 —— 否则收尾期间残留回包触发
+     * 的进度回调会把「正在暂停…」覆盖回「x / y KB」，出现状态闪烁。
+     * 与 xfer_state 分开是因为按钮按下时终态还没走完，不能提前切状态。
+     */
+    bool xfer_finishing;
+    /*
+     * cn: 关窗时确认过「终止并关闭」，但传输循环还在跑，不能在这里直接
+     * DestroyWindow —— sx 仍被循环用着。置这个标志，等 cn_transfer_entries
+     * 完整收尾后再销毁窗口；暂停态传输循环已退出，用不着这一层。
+     */
+    bool close_after_transfer;
     uint64_t progress_done, progress_total;   /* 暂停时保住进度条位置 */
 
     /*
@@ -230,6 +243,14 @@ static int cn_ask(HWND parent, const char *text, const char *title, UINT flags)
                          flags | MB_SETFOREGROUND | MB_TOPMOST);
     sfree(wt);
     sfree(wtitle);
+
+    /*
+     * 弹窗关闭后把焦点还给主窗，否则 Z 序只往后挪一格（不置底/不最小化），
+     * 被全屏窗口盖住时看着就像「传输窗口收进任务栏」（主人 2026-11-26 实测）。
+     * 注意这里要还给传输主窗而非参数 parent：调用方有时传的是列表子窗口。
+     */
+    if (the_sftpwin && the_sftpwin->hwnd && IsWindow(the_sftpwin->hwnd))
+        SetForegroundWindow(the_sftpwin->hwnd);
     return rc;
 }
 
@@ -447,8 +468,15 @@ static bool cn_input_box(HWND parent, const char *title, const char *prompt,
         DispatchMessageW(&msg);
     }
 
-    if (parent)
+    if (parent) {
         EnableWindow(parent, TRUE);
+        /*
+         * 模态弹窗关闭后把焦点还给父窗：不这么做的话，Windows 只把
+         * Z 序往后挪一格（不置底、不最小化），全屏窗口一盖上去，
+         * 看起来就像传输窗口「收进任务栏」了（主人 2026-11-26 实测）。
+         */
+        SetForegroundWindow(parent);
+    }
 
     return ib.accepted;
 }
@@ -577,6 +605,49 @@ static void cn_resume_free(SftpWin *sw)
         sw->resume_dirs = NULL;
         sw->resume_count = 0;
     }
+}
+
+/* 终止收尾要用，定义在后面，先声明。 */
+static void cn_refresh_local(SftpWin *sw);
+static void cn_refresh_remote(SftpWin *sw);
+
+/*
+ * 暂停态下点「终止」的收尾。
+ *
+ * 暂停后 cn_transfer_entries 已经返回，传输循环不再运行，所以终止按钮
+ * 仅仅置 cancel 标志、写「正在终止…」是没用的 —— 没有人再检查这个标志，
+ * 界面就永远卡在「正在终止」。这里主动完成收尾：
+ *   清掉续传清单（不再可续传）、进度归零、状态回 IDLE、刷新两侧、写终态。
+ *
+ * 半截文件刻意不在这里删：暂停发生在递归内部时其目标路径拿不准，乱删有
+ * 删错文件的风险。下次普通批次传同名文件是从头覆盖（allow_resume=false），
+ * 半截文件会被覆盖，不会污染数据。
+ */
+static void cn_stop_paused_transfer(SftpWin *sw)
+{
+    /* 清掉续传清单：不再可续传。cn_resume_free 在本函数之前已定义。 */
+    cn_resume_free(sw);
+    sw->resume_pending = false;
+    sw->xfer_finishing = false;
+    sw->cancel_requested = false;
+    if (sw->sx) {
+        sftp_xfer_reset_cancel(sw->sx);
+        sftp_xfer_reset_pause(sw->sx);
+    }
+    SendMessageW(sw->progress, PBM_SETPOS, 0, 0);
+    /*
+     * 这里不调 cn_set_busy（定义在后面）：直接复刻它 busy=false 的收尾，
+     * 状态切 IDLE、暂停/终止按钮禁用，避免为这一处加前向声明。
+     */
+    sw->busy = false;
+    EnableWindow(sw->btn_up, TRUE);
+    EnableWindow(sw->btn_up_local, TRUE);
+    EnableWindow(sw->local_list, TRUE);
+    EnableWindow(sw->remote_list, TRUE);
+    cn_set_xfer_state(sw, CN_XFER_IDLE);
+    cn_refresh_local(sw);
+    cn_refresh_remote(sw);
+    cn_set_status(sw, "已终止：本次传输已取消。");
 }
 
 /* 把 names/srcs/dirs 深拷贝一份存起来；传 NULL 表示清掉旧的。 */
@@ -1421,6 +1492,8 @@ static void cn_refresh_remote(SftpWin *sw)
 
 typedef struct ProgressCtx {
     SftpWin *sw;
+    size_t file_index;          /* 当前第几个文件（1 起）；0 表示递归内部 */
+    size_t file_count;          /* 整批文件总数；0 表示未知 */
 } ProgressCtx;
 
 static bool cn_progress(void *ctx, uint64_t done, uint64_t total)
@@ -1429,24 +1502,39 @@ static bool cn_progress(void *ctx, uint64_t done, uint64_t total)
     SftpWin *sw = pc->sw;
 
     /*
-     * 记下当前进度。暂停时进度条就停在这个位置不动，续传后从这里
-     * 接着涨 —— 所以这两个值必须在暂停期间保持有效，不能清。
+     * 暂停/终止一旦按下，状态栏就冻结在「正在暂停…/正在终止…」，
+     * 后面的 progress 回调不许再写进度数字把它覆盖掉。
+     *
+     * 原因：收尾的 CLOSE 请求要等在途 READ/WRITE 的残留回包先回来，
+     * 这段时间 sftp_recv 仍在 pump 消息、仍在触发进度回调。若回调
+     * 照写「x / y KB」，用户就会看到「已暂停」一闪而过变回进度数字，
+     * 等几秒收尾完再跳回「已暂停」—— 非常抽搐。冻结后只写一次终态。
      */
-    sw->progress_done = done;
-    sw->progress_total = total;
+    if (!sw->xfer_finishing) {
+        sw->progress_done = done;
+        sw->progress_total = total;
 
-    SendMessageW(sw->progress, PBM_SETRANGE32, 0,
-                 (LPARAM)(total ? (int32_t)total : 1000));
-    if (total) {
-        SendMessageW(sw->progress, PBM_SETPOS, (WPARAM)done, 0);
-        {
-            char *msg = dupprintf("%.1f / %.1f KB",
-                                  done / 1024.0, total / 1024.0);
-            cn_set_status(sw, msg);
-            sfree(msg);
+        SendMessageW(sw->progress, PBM_SETRANGE32, 0,
+                     (LPARAM)(total ? (int32_t)total : 1000));
+        if (total) {
+            SendMessageW(sw->progress, PBM_SETPOS, (WPARAM)done, 0);
+            {
+                /* 百分比 + KB + 整批序号，一眼看清当前文件和整体位置。 */
+                int pct = (int)(done * 100 / total);
+                char *msg;
+                if (pc->file_count > 1 && pc->file_index > 0)
+                    msg = dupprintf("第 %zu / %zu 个 · %d%% · %.1f / %.1f KB",
+                                    pc->file_index, pc->file_count, pct,
+                                    done / 1024.0, total / 1024.0);
+                else
+                    msg = dupprintf("%d%% · %.1f / %.1f KB",
+                                    pct, done / 1024.0, total / 1024.0);
+                cn_set_status(sw, msg);
+                sfree(msg);
+            }
+        } else {
+            cn_set_status(sw, "传输中…");
         }
-    } else {
-        cn_set_status(sw, "传输中…");
     }
 
     /*
@@ -1566,10 +1654,45 @@ typedef struct XferStat {
      * 一路改一遍。整批确认里选了「跳过已存在」时置位。
      */
     bool only_missing;
+    /*
+     * 第一层条目计数：只统计所选文件夹第一层有几个条目（文件/文件夹都算），
+     * 嵌套子目录里的不管。让进度回调能显示「第 X / 共 Y 个」。
+     */
+    size_t file_index;
+    size_t file_total;
+    /* 已完成的第一层条目数（暂停时正在处理的那个不算），
+       作暂停状态栏「成功 X / 总数」的分子，口径与 file_total 一致。 */
+    size_t done_first_level;
+    /* 递归中是否遇到暂停：一旦置位，整棵子树立刻停手并上报顶层。 */
+    bool paused;
 } XferStat;
 
 /* 递归里要查目标端是否存在，定义在后面（覆盖确认那一段）。 */
 static bool cn_dst_exists(SftpWin *sw, const char *dst, bool to_remote);
+
+/*
+ * 数一个目录第一层有几个条目（文件、文件夹都算，符号链接也算一个）。
+ * 不递归进子目录 —— 主人要的「共几个」就是这一层的条目数。
+ * 列目录失败返回 0，不阻塞传输本身。
+ */
+static size_t cn_count_first_level(SftpWin *sw, const char *path,
+                                   bool to_remote)
+{
+    SftpEntry *kids = NULL;
+    size_t nkids = 0;
+    char *errmsg = NULL;
+
+    if (to_remote)
+        kids = sftp_local_list(path, &nkids, &errmsg);
+    else
+        kids = sftp_xfer_list(sw->sx, path, &nkids, &errmsg);
+    if (!kids) {
+        sfree(errmsg);
+        return 0;
+    }
+    sftp_entries_free(kids, nkids);
+    return nkids;
+}
 
 /* 记一次失败原因，只保留最新一条，避免刷屏。 */
 static void cn_xfer_note_fail(XferStat *st, const char *err) {
@@ -1587,7 +1710,7 @@ static bool cn_xfer_recurse(SftpWin *sw, const char *src, const char *dst,
 {
     char *errmsg = NULL;
 
-    if (sw->cancel_requested)
+    if (sw->cancel_requested || st->paused)
         return false;
     if (depth > CN_XFER_MAXDEPTH) {
         st->skip++;
@@ -1632,8 +1755,16 @@ static bool cn_xfer_recurse(SftpWin *sw, const char *src, const char *dst,
         for (size_t i = 0; i < nkids; i++) {
             char *ssub, *dsub;
 
-            if (sw->cancel_requested)
+            if (sw->cancel_requested || st->paused)
                 break;
+
+            /*
+             * 只给第一层的条目编号（文件/文件夹都算一个），嵌套层不编号。
+             * 子目录里传文件时沿用父层那个条目的序号，状态栏显示的就是
+             * 「当前处理到第一层第几个 / 共几个」。
+             */
+            if (depth == 0)
+                st->file_index++;
 
             ssub = cn_path_join(src, kids[i].name, !to_remote);
             dsub = cn_path_join(dst, kids[i].name, to_remote);
@@ -1662,12 +1793,16 @@ static bool cn_xfer_recurse(SftpWin *sw, const char *src, const char *dst,
                     cn_xfer_recurse(sw, ssub, dsub, to_remote,
                                     depth + 1, st);
                 }
+                if (depth == 0 && !st->paused)
+                    st->done_first_level++;  /* 第一层这个子项处理完了 */
             } else {
                 char *emsg = NULL;
                 ProgressCtx pc;
                 bool ok;
 
                 pc.sw = sw;
+                pc.file_index = st->file_index;  /* 第一层条目序号 */
+                pc.file_count = st->file_total;  /* 第一层条目总数 */
                 {
                     char *msg = dupprintf("正在传输 %s …", kids[i].name);
                     cn_set_status(sw, msg);
@@ -1695,17 +1830,38 @@ static bool cn_xfer_recurse(SftpWin *sw, const char *src, const char *dst,
                  *   已有同名同大小的文件不代表内容一样，必须真传。
                  *   目录是合并语义、内部不逐个问，所以更要从头传。
                  */
-                if (to_remote)
-                    ok = (sftp_xfer_upload(sw->sx, ssub, dsub,
-                                           sw->resume_pending,
-                                           cn_progress, &pc, &emsg) == XFER_OK);
-                else
-                    ok = (sftp_xfer_download(sw->sx, ssub, dsub,
-                                             sw->resume_pending,
-                                             cn_progress, &pc, &emsg) == XFER_OK);
-                if (ok)
+                {
+                    XferOutcome res;
+                    if (to_remote)
+                        res = sftp_xfer_upload(sw->sx, ssub, dsub,
+                                               sw->resume_pending,
+                                               cn_progress, &pc, &emsg);
+                    else
+                        res = sftp_xfer_download(sw->sx, ssub, dsub,
+                                                 sw->resume_pending,
+                                                 cn_progress, &pc, &emsg);
+
+                    if (res == XFER_PAUSED) {
+                        /*
+                         * 用户点了暂停：当前文件停在断点上。不能再当成
+                         * 普通失败继续传下一个（小文件瞬间传完，看起来
+                         * 就像「文件夹暂停不下来」）。立刻置位并停手，
+                         * 让整棵子树的循环都退出，由顶层转成 PAUSED 态。
+                         */
+                        st->paused = true;
+                        sfree(emsg);
+                        emsg = NULL;
+                        sfree(ssub);
+                        sfree(dsub);
+                        break;
+                    }
+                    ok = (res == XFER_OK);
+                }
+                if (ok) {
                     st->ok++;
-                else {
+                    if (depth == 0)
+                        st->done_first_level++;  /* 第一层这个文件传完了 */
+                } else {
                     char *ctx = dupprintf("传输 %s：%s", kids[i].name,
                                           emsg ? emsg : "(无错误信息)");
                     cn_xfer_note_fail(st, ctx);
@@ -1716,22 +1872,18 @@ static bool cn_xfer_recurse(SftpWin *sw, const char *src, const char *dst,
 
             sfree(ssub);
             sfree(dsub);
+            if (st->paused)
+                break;
         }
 
         sftp_entries_free(kids, nkids);
 
-        /*
-         * 空目录建完就算这一项做成了。
-         *
-         * 成功数原本只在文件传成功时累加，空目录建好之后一个文件都没有，
-         * 于是整批统计成「成功 0」—— 用户拖了个空文件夹，看提示还以为
-         * 什么都没干。目录本身也是搬过去的东西，得算数。
-         */
-        if (nkids == 0)
+        /* 暂停时不要把这个空目录算成成功，交给续传处理。 */
+        if (!st->paused && nkids == 0)
             st->ok++;
     }
 
-    return true;
+    return !st->paused;
 }
 
 /* ----------------------------------------------------------------------
@@ -5279,6 +5431,10 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
                                 bool *dirs, size_t count, bool to_remote)
 {
     int ok_count = 0, skip_count = 0, fail_count = 0;
+    /* 本批总条目数：文件夹按其第一层子项数算，单文件按 1 算。
+       用于暂停状态栏「成功 已传/总数」显示。 */
+    size_t total_count = 0;
+    size_t done_count = 0;      /* 暂停状态栏的分子（已完成的第一层条目数） */
     char *last_err = NULL;
     bool aborted = false, paused = false;
     int batch_policy;
@@ -5311,13 +5467,41 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
 
     cn_set_busy(sw, true);
     cn_set_xfer_state(sw, CN_XFER_RUNNING);
+    sw->xfer_finishing = false;
     sw->cancel_requested = false;
     /* 上一轮的取消/暂停标志必须清掉，否则这一轮刚开始就被打断。 */
     if (sw->sx) {
         sftp_xfer_reset_cancel(sw->sx);
         sftp_xfer_reset_pause(sw->sx);
     }
-    SendMessageW(sw->progress, PBM_SETPOS, 0, 0);
+
+    if (resume_mode) {
+        /*
+         * 续传：把进度条恢复到暂停那一刻的位置，不归零。
+         *
+         * 暂停收尾时特意没复位进度条，progress_done/total 也留着断点值。
+         * 原来这里无条件 PBM_SETPOS 0，把断点抹成 0，用户点「续传」就
+         * 看到进度条从零重跑 —— 可文件其实是从断点接着传的，进度显示
+         * 和实际行为对不上。现在续传批次恢复断点，第一个 progress 回调
+         * 会在这个基础上继续涨。
+         */
+        SendMessageW(sw->progress, PBM_SETRANGE32, 0,
+                     (LPARAM)(sw->progress_total
+                              ? (int32_t)sw->progress_total : 1000));
+        SendMessageW(sw->progress, PBM_SETPOS,
+                     (WPARAM)sw->progress_done, 0);
+        {
+            int pct = sw->progress_total
+                      ? (int)(sw->progress_done * 100 / sw->progress_total) : 0;
+            char *msg = dupprintf("%d%% · %.1f / %.1f KB（续传）",
+                                  pct, sw->progress_done / 1024.0,
+                                  sw->progress_total / 1024.0);
+            cn_set_status(sw, msg);
+            sfree(msg);
+        }
+    } else {
+        SendMessageW(sw->progress, PBM_SETPOS, 0, 0);
+    }
 
     /*
      * 开跑之前先把整批的冲突问清。
@@ -5391,6 +5575,10 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
 
                 if (batch_policy == CN_OVW_SKIP)
                     sub.only_missing = true;
+                /* 只统计这个文件夹第一层有几个条目（文件/文件夹都算），
+                   递归进子目录的不管 —— 这就是状态栏「共几个」的口径。 */
+                sub.file_total = cn_count_first_level(sw, src, to_remote);
+                total_count += sub.file_total;
 
                 msg = dupprintf("正在复制目录 %s …", names[i]);
                 cn_set_status(sw, msg);
@@ -5398,12 +5586,20 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
 
                 cn_xfer_recurse(sw, src, dst, to_remote, 0, &sub);
                 ok_count += sub.ok;
+                done_count += sub.done_first_level;
                 fail_count += sub.fail;
                 skip_count += sub.skip;
                 if (sub.last_err) {
                     sfree(last_err);
                     last_err = sub.last_err;
                 }
+                /*
+                 * 文件夹内部点了暂停：递归已经停手，这里把暂停状态报到
+                 * 顶层，让整批进入 PAUSED、保留续传清单，别再走后面的
+                 * 条目（否则暂停后还会继续传别的文件夹）。
+                 */
+                if (sub.paused)
+                    paused = true;
             }
         } else {
             /*
@@ -5433,7 +5629,10 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
             cn_set_status(sw, msg);
             sfree(msg);
 
+            total_count++;              /* 单文件按 1 个条目计 */
             pc.sw = sw;
+            pc.file_index = i + 1;      /* 第几个（1 起） */
+            pc.file_count = count;      /* 整批总数 */
 
             if (to_remote)
                 res = sftp_xfer_upload(sw->sx, src, dst, allow_resume,
@@ -5444,6 +5643,7 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
 
             if (res == XFER_OK) {
                 ok_count++;
+                done_count++;
             } else if (res == XFER_PAUSED) {
                 /*
                  * 暂停：当前文件留下断点，不再算成功也不算失败 ——
@@ -5476,6 +5676,20 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
     cn_set_busy(sw, false);
 
     /*
+     * cn: 用户在传输中点❌并确认了「终止并关闭」。到这里传输循环已经
+     * 完整收尾（sx 不再被使用），现在销毁窗口才安全。不能在 WM_CLOSE
+     * 里当场 DestroyWindow —— 那时 close_after_transfer 才刚置位，
+     * 循环还在嵌套消息泵里跑，直接释放会话等于拆掉正在用的东西。
+     * 注意先清标志再销毁，避免重入。
+     */
+    if (sw->close_after_transfer) {
+        sfree(last_err);
+        sw->close_after_transfer = false;
+        DestroyWindow(sw->hwnd);
+        return;
+    }
+
+    /*
      * 暂停时要把状态切到 PAUSED，让「暂停」按钮变成「续传」可点。
      * cn_set_busy(false) 刚把状态复位成 IDLE，这里按实际结果覆盖。
      */
@@ -5505,15 +5719,42 @@ static void cn_transfer_entries(SftpWin *sw, char **names, char **srcs,
 
     cn_free_entries(names, srcs, dirs, count);
 
+    /*
+     * cn: 关窗终止的路径要给一条独立日志，配合实测确认「确认→置标志→
+     * 循环收尾→销毁窗口」这条链真的走完了。
+     */
+    if (sw->close_after_transfer)
+        cn_trace("xfer: 关窗终止已收尾，销毁窗口");
+
     cn_refresh_local(sw);
     cn_refresh_remote(sw);
 
+    /*
+     * 终态只在这里写一次。
+     *
+     * 点暂停/终止时 xfer_finishing 已置位，收尾期间 progress 回调被冻结，
+     * 不会再写进度数字覆盖状态栏。所以这里写的「已暂停/已终止」能稳住，
+     * 不会出现「一闪而过又变回进度、几秒后再跳回来」的抽搐。
+     */
     {
         const char *verb = paused ? "已暂停" : aborted ? "已终止" : "完成";
-        char *msg = dupprintf("%s：成功 %d，跳过 %d，失败 %d%s%s",
-                              verb, ok_count, skip_count, fail_count,
-                              last_err ? "；" : "",
-                              last_err ? last_err : "");
+        char *msg;
+        if (paused) {
+            /*
+             * 暂停时「成功」显示为「已传/总数」：主人要看的是这一批
+             * 传完了几个、总共几个。传文件夹时 total_count 是该文件夹
+             * 第一层子项数（如 7 个子项传了 3 个 → 成功 3 / 7）。
+             */
+            msg = dupprintf("%s：成功 %zu / %zu，跳过 %d，失败 %d%s%s",
+                            verb, done_count, total_count, skip_count, fail_count,
+                            last_err ? "；" : "",
+                            last_err ? last_err : "");
+        } else {
+            msg = dupprintf("%s：成功 %d，跳过 %d，失败 %d%s%s",
+                            verb, ok_count, skip_count, fail_count,
+                            last_err ? "；" : "",
+                            last_err ? last_err : "");
+        }
         cn_set_status(sw, msg);
         sfree(msg);
     }
@@ -6092,6 +6333,8 @@ static void cn_do_delete(SftpWin *sw, bool remote)
         wchar_t *wt = dup_mb_to_wc(CP_UTF8, msg);
         int r = MessageBoxW(sw->hwnd, wt, L"确认删除",
                             MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2);
+        /* 关框后把焦点还给主窗，别让 Z 序退一格被全屏窗口盖住。 */
+        SetForegroundWindow(sw->hwnd);
         sfree(wt);
         sfree(msg);
         if (r != IDYES) {
@@ -8543,6 +8786,7 @@ static LRESULT CALLBACK cn_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
              * 状态切换只走 cn_set_xfer_state，保证文字与可用性一致。
              */
             if (sw->xfer_state == CN_XFER_RUNNING) {
+                sw->xfer_finishing = true;
                 if (sw->sx)
                     sftp_xfer_request_pause(sw->sx);
                 cn_set_status(sw, "正在暂停…");
@@ -8555,7 +8799,15 @@ static LRESULT CALLBACK cn_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
             /*
              * 终止：停掉当前文件，并让递归与后续条目都别走了。协议层
              * 会把半截文件删掉，符合「终止要清干净」的语义。
+             *
+             * 暂停态是特例：传输循环早已退出，没人再检查 cancel 标志，
+             * 只写「正在终止…」会永远卡住。这里主动完成收尾。
              */
+            if (sw->xfer_state == CN_XFER_PAUSED) {
+                cn_stop_paused_transfer(sw);
+                break;
+            }
+            sw->xfer_finishing = true;
             sw->cancel_requested = true;
             if (sw->sx)
                 sftp_xfer_request_cancel(sw->sx);
@@ -8653,6 +8905,35 @@ static LRESULT CALLBACK cn_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
       }
 
       case WM_CLOSE:
+        /*
+         * cn: 传输中（RUNNING）或暂停中（PAUSED）都算「传输中」，点❌先
+         * 确认；取消就什么也不做，用户还能回去继续传/续传。确认后按规范
+         * 终止收尾，绝不在这里直接释放仍在使用的会话：
+         *   - PAUSED：传输循环已退出，复用终止按钮的收尾函数，随后关窗；
+         *   - RUNNING：置取消标志，让传输循环走完自己的终止路径；循环收尾
+         *     时看到 close_after_transfer 再销毁窗口。
+         */
+        if (sw->xfer_state == CN_XFER_RUNNING ||
+            sw->xfer_state == CN_XFER_PAUSED) {
+            int rc = cn_ask(hwnd,
+                            "正在传输文件。关闭窗口会终止本次传输，确定关闭吗？",
+                            "文件传输", MB_ICONQUESTION | MB_YESNO);
+            if (rc != IDYES)
+                return 0;
+
+            if (sw->xfer_state == CN_XFER_PAUSED) {
+                cn_stop_paused_transfer(sw);
+                DestroyWindow(hwnd);
+            } else {
+                sw->close_after_transfer = true;
+                sw->xfer_finishing = true;
+                sw->cancel_requested = true;
+                if (sw->sx)
+                    sftp_xfer_request_cancel(sw->sx);
+                cn_set_status(sw, "正在终止…");
+            }
+            return 0;
+        }
         DestroyWindow(hwnd);
         return 0;
 
