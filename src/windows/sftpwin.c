@@ -1299,19 +1299,28 @@ static void cn_header_click(HWND header, int col)
         }
     }
 
+    /*
+     * 换到新列时的「首次点击」方向：
+     *   名称列 —— 升序（A→Z），沿用资源管理器习惯；
+     *   大小列 —— 降序（大到小），主人 2026-11-26 要求；
+     *   时间列 —— 降序（新到旧），同上。
+     * 同一列再点则翻转，不受这里影响。
+     */
+    bool first_asc = (col == 0);
+
     if (remote) {
         if (sw->sort_col_remote == col)
             sw->sort_asc_remote = !sw->sort_asc_remote;
         else {
             sw->sort_col_remote = col;
-            sw->sort_asc_remote = true;
+            sw->sort_asc_remote = first_asc;
         }
     } else {
         if (sw->sort_col_local == col)
             sw->sort_asc_local = !sw->sort_asc_local;
         else {
             sw->sort_col_local = col;
-            sw->sort_asc_local = true;
+            sw->sort_asc_local = first_asc;
         }
     }
 
@@ -10872,25 +10881,25 @@ void sftp_selftest_window(Conf *conf)
         sw->sort_col_local = 0;
         sw->sort_asc_local = true;
 
-        /* 点「大小」列：应切到按大小、升序。 */
-        cn_header_click(hl, 1);
-        SW_CHECK(sw->sort_col_local == 1 && sw->sort_asc_local,
-                 "点大小列切到按大小升序");
-
-        /* 再点同一列：应翻转成降序。 */
+        /* 点「大小」列：首次应为降序（大到小，主人 2026-11-26 要求）。 */
         cn_header_click(hl, 1);
         SW_CHECK(sw->sort_col_local == 1 && !sw->sort_asc_local,
-                 "再点大小列翻转为降序");
+                 "点大小列首次为降序（大到小）");
 
-        /* 点「修改时间」列：换列，方向重置为升序。 */
+        /* 再点同一列：应翻转成升序。 */
+        cn_header_click(hl, 1);
+        SW_CHECK(sw->sort_col_local == 1 && sw->sort_asc_local,
+                 "再点大小列翻转为升序");
+
+        /* 点「修改时间」列：换列，首次应为降序（新到旧）。 */
         cn_header_click(hl, 2);
-        SW_CHECK(sw->sort_col_local == 2 && sw->sort_asc_local,
-                 "换列后方向重置为升序");
+        SW_CHECK(sw->sort_col_local == 2 && !sw->sort_asc_local,
+                 "点时间列首次为降序（新到旧）");
 
-        /* 点「名称」列：回到名称升序。 */
+        /* 点「名称」列：名称列首次仍是升序。 */
         cn_header_click(hl, 0);
         SW_CHECK(sw->sort_col_local == 0 && sw->sort_asc_local,
-                 "点名称列回到名称升序");
+                 "点名称列仍为升序");
 
         /*
          * 两栏状态互不干扰：动过本地栏之后，远端栏应保持原样。
