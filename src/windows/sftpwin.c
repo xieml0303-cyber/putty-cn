@@ -9382,6 +9382,16 @@ char *sftp_window_open(Conf *conf, HWND parent)
     sw = snew(SftpWin);
     memset(sw, 0, sizeof(*sw));
 
+    /*
+     * cn: 默认排序必须显式初始化。memset 清零后 sort_asc_* 是 false，
+     * 也就是「名称降序」——主人 2026-11-26 指出这不符合预期，默认是
+     * 名称升序。两栏各一份，都要设；sort_col 保持 0（名称列）。
+     */
+    sw->sort_col_local = 0;
+    sw->sort_asc_local = true;
+    sw->sort_col_remote = 0;
+    sw->sort_asc_remote = true;
+
     /* 加载动画：弹窗 + 菜单项旁小转圈，连接/握手全程可见。 */
     cn_loading_create(parent, sw);
 
@@ -9822,6 +9832,16 @@ void sftp_selftest_window(Conf *conf)
 
     {
         SftpWin *sw = the_sftpwin;
+
+        /*
+         * cn: 默认排序必须是名称升序（主人 2026-11-26）。sw 由 memset
+         * 清零，若忘了显式设 sort_asc_*，默认就是 false（降序），单看
+         * 排序函数自检发现不了——这里读窗口创建后的真实初值。
+         */
+        SW_CHECK(sw->sort_col_local == 0 && sw->sort_asc_local,
+                 "默认排序为名称升序（本地）");
+        SW_CHECK(sw->sort_col_remote == 0 && sw->sort_asc_remote,
+                 "默认排序为名称升序（远端）");
 
         GetClientRect(sw->hwnd, &client);
         sw_report(fp, "  客户区 %ld x %ld\n", client.right, client.bottom);
