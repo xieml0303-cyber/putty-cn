@@ -111,34 +111,48 @@ static int cn_message_box(HWND hwnd, const char *text, const char *title,
 #define IDM_SCROLLBOTTOM  0x0230
 
 /*
- * cn: F 键本地快捷键绑定表。
+ * cn: F 键本地快捷键绑定（2026-11-26 起随会话保存）。
  *
- * 行 = F1..F12（下标 0..11），列 = 修饰键组合：
- *   0 = 无修饰（纯 F 键，本地快捷键主战场）
- *   1 = Ctrl
- *   2 = Shift
- *   3 = Ctrl+Shift
- * 值为 0 表示未绑定 —— 该组合按键原样放行给远程端。
+ * 原来这里是硬编码的 static unsigned cn_fkey_action[12][4]，改键位必须
+ * 改源码重编译；现在 12 个 F 键各自对应一个 Conf 整数键（CONF_fkey_f1..
+ * f12），下拉框改完写进 Conf，保存会话即落盘，重开自动加载。
  *
- * Alt 组合不进这张表：Alt+F1-F12 一律交给 TranslateKey 生成远程功能键
- * 序列（2026-11-20 主人要求，远程 F 键改由 Alt+F 触发），这样原本的
- * F 键功能仍能使用，只是触发方式从纯 F 挪到了 Alt+F。
- *
- * 当前绑定由主人在 reports/putty-fkey-bindings.xlsx 拍板（2026-11-21），
- * 均为无修饰列；后续增改键位照表格继续填这张表即可。
- * 可用动作 = 所有 IDM_*（菜单动作）+ 上面三个新动作。
+ * 修饰键列一并取消：原表四列里 Ctrl/Shift/Ctrl+Shift 全为 0（从未绑过），
+ * 实际绑定都在无修饰列，所以只保留无修饰这一列，带修饰键的组合一律放行
+ * 给远程端，与改动前的实际行为完全一致。Alt+F1-F12 仍是远程功能键入口。
  */
-static unsigned cn_fkey_action[12][4] = {
-    /* [0]=无修饰  [1]=Ctrl  [2]=Shift  [3]=Ctrl+Shift */
-    /* F1  */ [0]  = { IDM_NEWSESS,   0, 0, 0 },
-    /* F2  */ [1]  = { IDM_RESTART,   0, 0, 0 },
-    /* F3  */ [2]  = { IDM_LOGSTART,  0, 0, 0 },
-    /* F4  */ [3]  = { IDM_LOGSTOP,   0, 0, 0 },
-    /* F5  */ [4]  = { IDM_RESET,     0, 0, 0 },
-    /* F10 */ [9]  = { IDM_XFER,      0, 0, 0 },
-    /* F11 */ [10] = { IDM_FULLSCREEN,0, 0, 0 },
-    /* F12 */ [11] = { IDM_COPYALL,   0, 0, 0 },
+static const int cn_fkey_conf_keys[12] = {
+    CONF_fkey_f1,  CONF_fkey_f2,  CONF_fkey_f3,  CONF_fkey_f4,
+    CONF_fkey_f5,  CONF_fkey_f6,  CONF_fkey_f7,  CONF_fkey_f8,
+    CONF_fkey_f9,  CONF_fkey_f10, CONF_fkey_f11, CONF_fkey_f12,
 };
+
+/*
+ * 把 Conf 里存的动作编码翻译成 WM_SYSCOMMAND 的菜单命令 ID。
+ * 编码值本身不依赖菜单 ID 的具体数字，将来菜单重排只需改这张表；
+ * 返回 0 表示未绑定或编码不认识，调用方原样放行该按键。
+ */
+static unsigned cn_fkey_action_to_idm(int action)
+{
+    switch (action) {
+      case CN_FKEY_NEWSESS:     return IDM_NEWSESS;
+      case CN_FKEY_RESTART:     return IDM_RESTART;
+      case CN_FKEY_LOGSTART:    return IDM_LOGSTART;
+      case CN_FKEY_LOGSTOP:     return IDM_LOGSTOP;
+      case CN_FKEY_RESET:       return IDM_RESET;
+      case CN_FKEY_FULLSCREEN:  return IDM_FULLSCREEN;
+      case CN_FKEY_COPYALL:     return IDM_COPYALL;
+      case CN_FKEY_XFER:        return IDM_XFER;
+      case CN_FKEY_COPYSESSION: return IDM_COPYSESSION;
+      case CN_FKEY_SCROLLTOP:   return IDM_SCROLLTOP;
+      case CN_FKEY_SCROLLBOTTOM:return IDM_SCROLLBOTTOM;
+      case CN_FKEY_SHOWLOG:     return IDM_SHOWLOG;
+      case CN_FKEY_DUPSESS:     return IDM_DUPSESS;
+      case CN_FKEY_CLRSB:       return IDM_CLRSB;
+      case CN_FKEY_RECONF:      return IDM_RECONF;
+      default:                  return 0;
+    }
+}
 
 #define IDM_SPECIAL_MIN 0x0400
 #define IDM_SPECIAL_MAX 0x0800
@@ -193,22 +207,17 @@ static int TranslateKey(WinGuiSeat *wgs, UINT message, WPARAM wParam,
 /*
  * cn: F 键本地快捷键拦截。返回 true 表示已消费，按键不再发远程。
  *
- * 2026-11-20 起语义对调：纯 F1-F12（含 Ctrl/Shift/Ctrl+Shift 组合）
- * 优先做本地动作；Alt+F1-F12 一律放行，交给 TranslateKey 生成远程
- * 功能键序列 —— 原本的 F 键功能改由 Alt+F 触发。
+ * 2026-11-26 起绑定值从会话 Conf 读取（CONF_fkey_f1..f12），随会话保存；
+ * Alt+F1-F12 一律放行给 TranslateKey 生成远程功能键序列。
  *
- * 表列 0=无修饰, 1=Ctrl, 2=Shift, 3=Ctrl+Shift。Alt（含 AltGr）不进表，
- * 一律不拦：一来它是远程 F 键的新触发方式，二来 Alt+F4 关窗、Alt+Space
- * 系统菜单这些 Windows 保留组合必须原样留给系统。
- * 只在 KEYDOWN 触发一次，KEYUP 直接放行（F 键终端序列只在 keydown
- * 分支生成，吞 KEYUP 毫无意义还会打乱系统的按键状态）。
- * GetKeyState 读的是「消息队列处理到此刻」的状态，与 TranslateKey 内部
- * 用 GetKeyboardState 读到的状态一致，不会因重入而错位。
+ * 修饰键（Ctrl/Shift/Ctrl+Shift）组合一律放行：原实现里这些列从未绑过，
+ * 放行与改动前行为一致。只在 KEYDOWN 触发一次，KEYUP 直接放行。
  */
-static bool cn_try_local_fkey(HWND hwnd, UINT message, WPARAM wParam,
+static bool cn_try_local_fkey(WinGuiSeat *wgs, UINT message, WPARAM wParam,
                               LPARAM lParam)
 {
-    int fkey, mods;
+    HWND hwnd;
+    int fkey;
     unsigned action;
 
     if (wParam < VK_F1 || wParam > VK_F12)
@@ -224,18 +233,17 @@ static bool cn_try_local_fkey(HWND hwnd, UINT message, WPARAM wParam,
     if ((GetKeyState(VK_MENU) & 0x80) || (GetKeyState(VK_RMENU) & 0x80))
         return false;
 
-    /* 表列：0=无修饰, 1=Ctrl, 2=Shift, 3=Ctrl+Shift */
-    {
-        bool ctrl = (GetKeyState(VK_CONTROL) & 0x80) != 0;
-        bool shift = (GetKeyState(VK_SHIFT) & 0x80) != 0;
-        mods = ctrl ? (shift ? 3 : 1) : (shift ? 2 : 0);
-    }
+    /* 带 Ctrl/Shift 的组合放行：会话配置只管无修饰的纯 F 键 */
+    if ((GetKeyState(VK_CONTROL) & 0x80) || (GetKeyState(VK_SHIFT) & 0x80))
+        return false;
 
-    action = cn_fkey_action[fkey][mods];
+    action = cn_fkey_action_to_idm(conf_get_int(wgs->conf,
+                                                cn_fkey_conf_keys[fkey]));
     if (!action)
         return false;                /* 未绑定：原样放行（含其自动重复） */
 
     /* 已绑定：自动重复事件吞掉但不重复投递，只有首次按下触发一次 */
+    hwnd = wgs->term_hwnd;
     if (!(HIWORD(lParam) & KF_REPEAT))
         PostMessage(hwnd, WM_SYSCOMMAND, action, 0);
     return true;
@@ -4202,7 +4210,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
          * 命中绑定表就直接返回，不让 TranslateKey 把它转成终端序列；
          * Alt+F 一律放行，由 TranslateKey 生成远程功能键序列。
          */
-        if (cn_try_local_fkey(hwnd, message, wParam, lParam))
+        if (cn_try_local_fkey(wgs, message, wParam, lParam))
             return 0;
 
         /*

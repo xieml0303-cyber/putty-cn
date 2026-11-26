@@ -265,6 +265,16 @@ static const struct { int key; const char *cn; } cn_option_names[] = {
     { CONF_ssh_kexlist,    "密钥交换算法" },
     { CONF_ssh_hklist,     "主机密钥算法" },
     { CONF_ssh_cipherlist, "加密算法" },
+    /*
+     * cn: 本地 F 键绑定（2026-11-26）。12 项各自的中文名，改动清单会
+     * 显示成「F3 本地快捷键：开始日志 → 无」这种一眼能懂的形式。
+     */
+#define CN_FKEY_NAME_ROW(n) { CONF_fkey_f ## n, "F" #n " 本地快捷键" },
+    CN_FKEY_NAME_ROW(1) CN_FKEY_NAME_ROW(2) CN_FKEY_NAME_ROW(3)
+    CN_FKEY_NAME_ROW(4) CN_FKEY_NAME_ROW(5) CN_FKEY_NAME_ROW(6)
+    CN_FKEY_NAME_ROW(7) CN_FKEY_NAME_ROW(8) CN_FKEY_NAME_ROW(9)
+    CN_FKEY_NAME_ROW(10) CN_FKEY_NAME_ROW(11) CN_FKEY_NAME_ROW(12)
+#undef CN_FKEY_NAME_ROW
 };
 
 static const char *cn_option_display_name(size_t key)
@@ -557,6 +567,24 @@ static const CnValueName cnvals_rfc_environ[] = {
 static const CnValueName cnvals_passive_telnet[] = {
     { 0, "主动" }, { 1, "被动" },
 };
+static const CnValueName cnvals_fkey_action[] = {
+    { CN_FKEY_NONE, "未绑定" },
+    { CN_FKEY_NEWSESS, "新建会话" },
+    { CN_FKEY_RESTART, "重启会话" },
+    { CN_FKEY_LOGSTART, "开始记录日志" },
+    { CN_FKEY_LOGSTOP, "停止记录日志" },
+    { CN_FKEY_RESET, "复位终端" },
+    { CN_FKEY_FULLSCREEN, "切换全屏" },
+    { CN_FKEY_COPYALL, "复制全部到剪贴板" },
+    { CN_FKEY_XFER, "打开文件传输" },
+    { CN_FKEY_COPYSESSION, "复制会话文本" },
+    { CN_FKEY_SCROLLTOP, "滚动到顶部" },
+    { CN_FKEY_SCROLLBOTTOM, "滚动到底部" },
+    { CN_FKEY_SHOWLOG, "查看日志" },
+    { CN_FKEY_DUPSESS, "复制新会话" },
+    { CN_FKEY_CLRSB, "清除回滚缓存" },
+    { CN_FKEY_RECONF, "重新配置会话" },
+};
 static const CnValueName cnvals_sharrow_type_ui[] = {
     { SHARROW_APPLICATION, "Ctrl 切换应用模式" },
     { SHARROW_BITMAP, "xterm 风格位图" },
@@ -609,6 +637,18 @@ static const struct {
     { CONF_rfc_environ,     cnvals_rfc_environ,     2 },
     { CONF_passive_telnet,  cnvals_passive_telnet,  2 },
     { CONF_sharrow_type,    cnvals_sharrow_type_ui, 2 },
+    { CONF_fkey_f1,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f2,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f3,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f4,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f5,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f6,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f7,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f8,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f9,         cnvals_fkey_action, 16 },
+    { CONF_fkey_f10,        cnvals_fkey_action, 16 },
+    { CONF_fkey_f11,        cnvals_fkey_action, 16 },
+    { CONF_fkey_f12,        cnvals_fkey_action, 16 },
     /* Enums whose shared storage table carries the wrong words. */
     { CONF_localecho,       cnvals_on_off_auto_ui,  3 },
     { CONF_localedit,       cnvals_on_off_auto_ui,  3 },

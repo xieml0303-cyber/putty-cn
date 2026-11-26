@@ -759,6 +759,33 @@ void test_simple(void)
     test_int_translated(CONF_sharrow_type, "ShiftedArrowKeys",
                         SHARROW_APPLICATION,
                         SHARROW_APPLICATION, 0, SHARROW_BITMAP, 1, -1);
+    /*
+     * cn: 本地 F 键绑定（2026-11-26）。12 个键各自保存/加载往返，
+     * 全部用同一套 fkey_action 存储枚举；默认值与旧硬编码表一致。
+     */
+#define CN_FKEY_TEST_ROW(n, key, def) \
+    test_int_translated(CONF_fkey_f ## n, key, def, \
+                        CN_FKEY_NONE, 0, CN_FKEY_NEWSESS, 1, \
+                        CN_FKEY_RESTART, 2, CN_FKEY_LOGSTART, 3, \
+                        CN_FKEY_LOGSTOP, 4, CN_FKEY_RESET, 5, \
+                        CN_FKEY_FULLSCREEN, 6, CN_FKEY_COPYALL, 7, \
+                        CN_FKEY_XFER, 8, CN_FKEY_COPYSESSION, 9, \
+                        CN_FKEY_SCROLLTOP, 10, CN_FKEY_SCROLLBOTTOM, 11, \
+                        CN_FKEY_SHOWLOG, 12, CN_FKEY_DUPSESS, 13, \
+                        CN_FKEY_CLRSB, 14, CN_FKEY_RECONF, 15, -1);
+    CN_FKEY_TEST_ROW(1, "LocalFKeyF1", CN_FKEY_NEWSESS)
+    CN_FKEY_TEST_ROW(2, "LocalFKeyF2", CN_FKEY_RESTART)
+    CN_FKEY_TEST_ROW(3, "LocalFKeyF3", CN_FKEY_LOGSTART)
+    CN_FKEY_TEST_ROW(4, "LocalFKeyF4", CN_FKEY_LOGSTOP)
+    CN_FKEY_TEST_ROW(5, "LocalFKeyF5", CN_FKEY_RESET)
+    CN_FKEY_TEST_ROW(6, "LocalFKeyF6", CN_FKEY_NONE)
+    CN_FKEY_TEST_ROW(7, "LocalFKeyF7", CN_FKEY_NONE)
+    CN_FKEY_TEST_ROW(8, "LocalFKeyF8", CN_FKEY_NONE)
+    CN_FKEY_TEST_ROW(9, "LocalFKeyF9", CN_FKEY_NONE)
+    CN_FKEY_TEST_ROW(10, "LocalFKeyF10", CN_FKEY_XFER)
+    CN_FKEY_TEST_ROW(11, "LocalFKeyF11", CN_FKEY_FULLSCREEN)
+    CN_FKEY_TEST_ROW(12, "LocalFKeyF12", CN_FKEY_COPYALL)
+#undef CN_FKEY_TEST_ROW
     test_bool_simple(CONF_no_applic_c, "NoApplicationCursors", false);
     /* cn change: application keys disabled by default. */
     test_bool_simple(CONF_no_applic_k, "NoApplicationKeys", true);
@@ -1203,6 +1230,13 @@ static void cl_serspeed(Conf *c)
 static void cl_serline(Conf *c)
 { conf_set_str(c, CONF_serline, "COM4"); }
 
+/*
+ * cn: 本地 F 键改动清单（2026-11-26）。F3 默认「开始记录日志」改成
+ * 「重启会话」，清单必须按中文名逐条列出，不许露底层数字或注册表键名。
+ */
+static void cl_fkey_f3(Conf *c)
+{ conf_set_int(c, CONF_fkey_f3, CN_FKEY_RESTART); }
+
 void test_changelist(void)
 {
     /* The five the user reported. */
@@ -1220,6 +1254,9 @@ void test_changelist(void)
     /* The third state must show as NetHack, not a second 开/关 line. */
     check_changelist("nethack_keypad", cl_nethack,
                      "【数字小键盘初始状态】 常规 → NetHack\r\n");
+    /* cn: 本地 F 键绑定（2026-11-26）：显示中文动作名，不露数字。 */
+    check_changelist("fkey_f3", cl_fkey_f3,
+                     "【F3 本地快捷键】 开始记录日志 → 重启会话\r\n");
     /* Remaining bool radios and the shared enums spelled per control. */
     check_changelist("localecho", cl_localecho,
                      "【本地回应】 自动 → 强制开\r\n");

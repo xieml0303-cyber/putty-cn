@@ -485,6 +485,31 @@ enum {
     SHARROW_BITMAP        /* ESC [ 1 ; n A, where n = 1 + bitmap of CAS */
 };
 
+/*
+ * cn: 本地 F 键可绑定的动作编码（2026-11-26）。这些值进 Conf 与注册表，
+ * 一经发布就不要改数字；要加动作一律往后追加。0 表示未绑定（放行远程）。
+ * 前 13 项对应现有菜单动作，后 3 项是原先只能由快捷键触发的动作。
+ */
+enum {
+    CN_FKEY_NONE = 0,
+    CN_FKEY_NEWSESS = 1,
+    CN_FKEY_RESTART = 2,
+    CN_FKEY_LOGSTART = 3,
+    CN_FKEY_LOGSTOP = 4,
+    CN_FKEY_RESET = 5,
+    CN_FKEY_FULLSCREEN = 6,
+    CN_FKEY_COPYALL = 7,
+    CN_FKEY_XFER = 8,
+    CN_FKEY_COPYSESSION = 9,
+    CN_FKEY_SCROLLTOP = 10,
+    CN_FKEY_SCROLLBOTTOM = 11,
+    CN_FKEY_SHOWLOG = 12,
+    CN_FKEY_DUPSESS = 13,
+    CN_FKEY_CLRSB = 14,
+    CN_FKEY_RECONF = 15,
+    CN_FKEY_LAST = CN_FKEY_RECONF
+};
+
 enum {
     FQ_DEFAULT, FQ_ANTIALIASED, FQ_NONANTIALIASED, FQ_CLEARTYPE
 };

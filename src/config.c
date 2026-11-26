@@ -4098,6 +4098,55 @@ static void clipboard_control(struct controlset *s, const char *label,
 #endif
 }
 
+/*
+ * cn: 本地 F 键绑定下拉框（2026-11-26）。context.i 是 CONF_fkey_fN 主键，
+ * 列表项 id 是 putty.h 的 CN_FKEY_* 编码 —— 和 conf_data.c 的中文显示名
+ * 表同一套值，改动清单才能直接说「F3 本地快捷键：… → …」。
+ */
+static void cn_fkey_handler(dlgcontrol *ctrl, dlgparam *dlg,
+                            void *data, int event)
+{
+    Conf *conf = (Conf *)data;
+    static const struct { int id; const char *name; } actions[] = {
+        { CN_FKEY_NONE, "未绑定" },
+        { CN_FKEY_NEWSESS, "新建会话" },
+        { CN_FKEY_RESTART, "重启会话" },
+        { CN_FKEY_LOGSTART, "开始记录日志" },
+        { CN_FKEY_LOGSTOP, "停止记录日志" },
+        { CN_FKEY_RESET, "复位终端" },
+        { CN_FKEY_FULLSCREEN, "切换全屏" },
+        { CN_FKEY_COPYALL, "复制全部到剪贴板" },
+        { CN_FKEY_XFER, "打开文件传输" },
+        { CN_FKEY_COPYSESSION, "复制会话文本" },
+        { CN_FKEY_SCROLLTOP, "滚动到顶部" },
+        { CN_FKEY_SCROLLBOTTOM, "滚动到底部" },
+        { CN_FKEY_SHOWLOG, "查看日志" },
+        { CN_FKEY_DUPSESS, "复制新会话" },
+        { CN_FKEY_CLRSB, "清除回滚缓存" },
+        { CN_FKEY_RECONF, "重新配置会话" },
+    };
+
+    if (event == EVENT_REFRESH) {
+        int val = conf_get_int(conf, ctrl->context.i);
+        int select = 0;
+
+        dlg_update_start(ctrl, dlg);
+        dlg_listbox_clear(ctrl, dlg);
+        for (int i = 0; i < lenof(actions); i++) {
+            dlg_listbox_addwithid(ctrl, dlg, actions[i].name, actions[i].id);
+            if (actions[i].id == val)
+                select = i;
+        }
+        dlg_listbox_select(ctrl, dlg, select);
+        dlg_update_done(ctrl, dlg);
+    } else if (event == EVENT_SELCHANGE) {
+        int index = dlg_listbox_index(ctrl, dlg);
+        if (index >= 0)
+            conf_set_int(conf, ctrl->context.i,
+                         dlg_listbox_getid(ctrl, dlg, index));
+    }
+}
+
 void proxy_type_handler(dlgcontrol *ctrl, dlgparam *dlg,
                         void *data, int event)
 {
@@ -4640,6 +4689,39 @@ void setup_config_box(struct controlbox *b, bool midsession,
                       HELPCTX(keyboard_appkeypad),
                       numeric_keypad_handler, P(NULL),
                       "常规", I(0), "应用", I(1), "NetHack", I(2));
+
+    /*
+     * The Terminal/Keyboard/FKeys panel (cn 2026-11-26).
+     *
+     * 本地 F1-F12 绑定随会话保存。每个键一个下拉框，列出「未绑定」与
+     * 可绑定的动作；与上面的「按键发送的序列」语义相反（那里是发给
+     * 远程的字节，这里是本地拦下来做菜单动作），因此单独一页。
+     * 绑定值本身在 putty.h 的 CN_FKEY_* 编码里，存进 Conf 的整数键，
+     * window.c 的 cn_try_local_fkey 运行时读出来翻译成菜单命令 ID。
+     */
+    ctrl_settitle(b, "终端/键盘/快捷键", "本地功能键绑定");
+
+    {
+        static const struct { int key; const char *label; } fkeys[12] = {
+            { CONF_fkey_f1,  "F1" },  { CONF_fkey_f2,  "F2" },
+            { CONF_fkey_f3,  "F3" },  { CONF_fkey_f4,  "F4" },
+            { CONF_fkey_f5,  "F5" },  { CONF_fkey_f6,  "F6" },
+            { CONF_fkey_f7,  "F7" },  { CONF_fkey_f8,  "F8" },
+            { CONF_fkey_f9,  "F9" },  { CONF_fkey_f10, "F10" },
+            { CONF_fkey_f11, "F11" }, { CONF_fkey_f12, "F12" },
+        };
+        s = ctrl_getset(b, "终端/键盘/快捷键", "bindings",
+                        "纯 F1-F12 键在本地执行以下动作（Alt+F 仍发送给远程）：");
+        ctrl_columns(s, 2, 50, 50);
+        for (int i = 0; i < 12; i++) {
+            dlgcontrol *c = ctrl_droplist(s, fkeys[i].label, NO_SHORTCUT, 100,
+                                          HELPCTX(no_help),
+                                          cn_fkey_handler,
+                                          I(fkeys[i].key));
+            c->column = i % 2;
+        }
+        ctrl_columns(s, 1, 100);
+    }
 
     /*
      * The Terminal/Bell panel.
