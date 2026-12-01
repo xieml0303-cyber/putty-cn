@@ -140,6 +140,8 @@ bool dlg_checkbox_get(dlgcontrol *ctrl, dlgparam *dp) { return false; }
 void dlg_editbox_set(dlgcontrol *ctrl, dlgparam *dp, char const *text) { }
 void dlg_editbox_set_readonly(dlgcontrol *ctrl, dlgparam *dp,
                               bool readonly) { }
+void dlg_editbox_set_digit_limit(dlgcontrol *ctrl, dlgparam *dp,
+                                 int maxdigits) { }
 char *dlg_editbox_get(dlgcontrol *ctrl, dlgparam *dp)
 { return dupstr("moo"); }
 void dlg_listbox_clear(dlgcontrol *ctrl, dlgparam *dp) { }

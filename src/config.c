@@ -638,7 +638,13 @@ static void config_port_handler(dlgcontrol *ctrl, dlgparam *dlg,
      *   - 串口模式：波特率，下拉给三个常用档，也可手填任意值。
      */
     if (event == EVENT_REFRESH) {
-        if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL) {
+        bool serial = (conf_get_int(conf, CONF_protocol) == PROT_SERIAL);
+
+        /* cn: 网络端口最多五位（65535），串口波特率最多六位（115200）。
+         * 切协议时同步改输入的位数上限；数字过滤在 Windows 层按此生效。 */
+        dlg_editbox_set_digit_limit(ctrl, dlg, serial ? 6 : 5);
+
+        if (serial) {
             /*
              * This label text is carefully chosen to contain a p,
              * since that's the shortcut for the port control.
@@ -4338,7 +4344,12 @@ void setup_config_box(struct controlbox *b, bool midsession,
         c->radio.buttondata[c->radio.nbuttons] = I(PROT_TELNET);
         c->radio.nbuttons++;
 
-        ctrl_columns(s, 2, 75, 25);
+        /*
+         * cn: 端口/波特率框要完整显示 5~6 位并容纳插入点，25% 列宽
+         * 只有约 40 像素，第三位后光标就顶到可视边界。这里把左列
+         * 收窄、右列加宽，主机框仍足够长，端口框可稳定显示六位。
+         */
+        ctrl_columns(s, 2, 62, 38);
         /*
          * cn: 必须保持 ctrl_combobox（has_list=true）——串口模式下这
          * 个控件兼任端口选择器，下拉列表是功能必需（dlg_listbox_*
@@ -4356,6 +4367,10 @@ void setup_config_box(struct controlbox *b, bool midsession,
         c = ctrl_combobox(s, PORT_BOX_TITLE, 'p', 100,
                           HELPCTX(session_hostname),
                           config_port_handler, I(0), I(0));
+        /* cn: 端口/波特率框只收数字；位数上限由 config_port_handler
+         * 按协议刷新时设定（网络 5 位、串口 6 位）。 */
+        c->editbox.cn_digit_only = true;
+        c->editbox.cn_max_digits = 5;
         c->column = 1;
         hp->port = c;
         ssd->portbox = c;

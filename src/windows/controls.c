@@ -3443,6 +3443,156 @@ void dlg_editbox_set_readonly(dlgcontrol *ctrl, dlgparam *dp, bool readonly)
     }
 }
 
+/*
+ * cn: 端口框的数字过滤器，挂在 combo box 内部那个 EDIT 子窗口上。
+ *
+ * 只负责拦非数字字符；位数上限完全交给 EM_SETLIMITTEXT（见
+ * dlg_editbox_set_digit_limit），由 EDIT 控件自己按硬上限掐。
+ *
+ * 别在 subclass 里再判断位数：之前把上限塞进 ref_data，跟硬上限
+ * 脱节（硬上限已是 5，subclass 还按 3 掐）；而在这里 SendMessage
+ * 读 EM_GETLIMITTEXT 会重入 subclass 导致栈溢出崩溃。容量判断统一
+ * 由控件做，这里只管字符合法性。
+ */
+static LRESULT CALLBACK digit_edit_subclass(
+    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclass_id, DWORD_PTR ref_data)
+{
+    /*
+     * 组合框里选中列表项会走 WM_SETTEXT 把「自定义」这类非数字文本
+     * 塞进编辑区。那是界面自己写的，不是用户输入，照原样放行，交给
+     * config_port_handler 去判断；否则用户连「自定义」都看不到。
+     */
+    if (msg == WM_SETTEXT)
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+
+    if (msg == WM_CHAR) {
+        /* 退格、删除、Tab、回车、Esc、方向键等控制字符照常处理；
+         * 数字交给 EDIT 自己按 EM_SETLIMITTEXT 硬上限掐。 */
+        if (!(wParam >= '0' && wParam <= '9') && wParam >= 32)
+            return 0;                       /* 非数字的可打印字符：吞掉 */
+
+        /*
+         * cn: combo 内部 EDIT 的原始窗口过程会在某些状态下拒收普通
+         * 按键（实测第 4 位 WM_CHAR 进了 subclass，默认处理后文本不
+         * 变），而 WM_SETTEXT 不受影响。这里在默认处理没生效时自己
+         * 把字符插进插入点；SetWindowText 会发 EN_CHANGE 让 combo
+         * 翻译成 CBN_EDITCHANGE，配置处理器照常同步，无需补发。
+         */
+        {
+            wchar_t before[80], after[80];
+            int start, end;
+            LRESULT r;
+
+            GetWindowTextW(hwnd, before, 80);   /* 默认处理之前 */
+            r = DefSubclassProc(hwnd, msg, wParam, lParam);
+            GetWindowTextW(hwnd, after, 80);    /* 默认处理之后 */
+
+            if (wcscmp(before, after) == 0 &&
+                wParam >= '0' && wParam <= '9') {
+                int maxdigits = (int)DefSubclassProc(hwnd, EM_GETLIMITTEXT,
+                                                     0, 0);
+                SendMessageW(hwnd, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+                if (maxdigits <= 0 ||
+                    (int)wcslen(before) - (end - start) + 1 <= maxdigits) {
+                    int len = (int)wcslen(before);
+                    wchar_t *dst = snewn(len + 2, wchar_t);
+                    memcpy(dst, before, start * sizeof(wchar_t));
+                    dst[start] = (wchar_t)wParam;
+                    memcpy(dst + start + 1, before + end,
+                           (len - end) * sizeof(wchar_t));
+                    dst[len + 1 - (end - start)] = 0;
+                    SetWindowTextW(hwnd, dst);
+                    sfree(dst);
+                    SendMessageW(hwnd, EM_SETSEL, start + 1, start + 1);
+                    /*
+                     * cn: SetWindowTextW 不会替 EDIT 重算插入点的可视位置，
+                     * 逻辑光标到末尾了，屏幕上仍可能赖在第三位。显式滚动
+                     * 到插入点，并让控件重画，光标才跟文本一起走。
+                     */
+                    SendMessageW(hwnd, EM_SCROLLCARET, 0, 0);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+            return r;
+        }
+    }
+
+    if (msg == WM_PASTE) {
+        /*
+         * 读 CF_UNICODETEXT：GlobalLock 拿到的内存属于剪贴板，不能
+         * sfree，先拷到自己的缓冲区再筛。拿不到就吞掉这一下，避免
+         * 默认处理把非数字内容糊进来。
+         */
+        wchar_t *text = NULL;
+        HGLOBAL clipdata = NULL;
+
+        if (OpenClipboard(hwnd)) {
+            clipdata = GetClipboardData(CF_UNICODETEXT);
+            if (clipdata) {
+                wchar_t *p = GlobalLock(clipdata);
+                if (p) {
+                    text = snewn(wcslen(p) + 1, wchar_t);
+                    wcscpy(text, p);
+                    GlobalUnlock(clipdata);
+                }
+            }
+            CloseClipboard();
+        }
+        if (text) {
+            size_t i, ndigits = 0;
+            int start, end, len;
+            bool ok = true;
+            int maxdigits = (int)DefSubclassProc(hwnd, EM_GETLIMITTEXT, 0, 0);
+
+            for (i = 0; text[i]; i++) {
+                if (text[i] < '0' || text[i] > '9') {
+                    ok = false;
+                    break;
+                }
+                ndigits++;
+            }
+            if (maxdigits > 0) {
+                SendMessageW(hwnd, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+                len = GetWindowTextLengthW(hwnd);
+                if ((size_t)(len - (end - start)) + ndigits > (size_t)maxdigits)
+                    ok = false;
+            }
+            if (ok)
+                SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)text);
+            sfree(text);
+        }
+        return 0;                           /* 不经默认处理，杜绝二次粘贴 */
+    }
+
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void dlg_editbox_set_digit_limit(dlgcontrol *ctrl, dlgparam *dp, int maxdigits)
+{
+    struct winctrl *c = dlg_findbyctrl(dp, ctrl);
+    assert(c && c->ctrl->type == CTRL_EDITBOX);
+
+    HWND wnd = GetDlgItem(dp->hwnd, c->base_id+1);
+    HWND target = wnd;
+
+    if (c->ctrl->editbox.has_list)
+        target = FindWindowEx(wnd, NULL, "EDIT", NULL);
+    if (!target)
+        return;
+
+    c->ctrl->editbox.cn_digit_only = true;
+    c->ctrl->editbox.cn_max_digits = maxdigits;
+
+    /*
+     * 双保险：EM_SETLIMITTEXT 是硬上限，subclass 给即时反馈
+     */
+    SendMessage(target, EM_SETLIMITTEXT,
+                maxdigits > 0 ? (WPARAM)maxdigits : 0, 0);
+
+    SetWindowSubclass(target, digit_edit_subclass, 2, (DWORD_PTR)maxdigits);
+}
+
 /* The `listbox' functions can also apply to combo boxes. */
 void dlg_listbox_clear(dlgcontrol *ctrl, dlgparam *dp)
 {

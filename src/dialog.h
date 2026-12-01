@@ -216,6 +216,14 @@ struct dlgcontrol {
              * (and not focused). Static string, not freed.
              */
             const char *cn_cue;
+            /*
+             * cn: optional ASCII-digit-only filter and maximum digit
+             * count for the edit control. Used by the port/baud combo
+             * box. maxdigits == 0 means no length limit. Static flags,
+             * not applied to every CTRL_EDITBOX.
+             */
+            bool cn_digit_only;
+            int cn_max_digits;
         } editbox;
         struct { /* for CTRL_RADIO */
             /*
@@ -622,6 +630,14 @@ void dlg_editbox_select_range(dlgcontrol *ctrl, dlgparam *dp,
  * to pick a value.
  */
 void dlg_editbox_set_readonly(dlgcontrol *ctrl, dlgparam *dp, bool readonly);
+/*
+ * cn: Restrict an edit box to ASCII digits, with an optional maximum
+ * digit count (0 means no length limit). The filter applies to typed
+ * characters and pasted text; editing keys still work. For a combo
+ * box this affects only the typing area.
+ */
+void dlg_editbox_set_digit_limit(dlgcontrol *ctrl, dlgparam *dp,
+                                 int maxdigits);
 /* The `listbox' functions can also apply to combo boxes. */
 void dlg_listbox_clear(dlgcontrol *ctrl, dlgparam *dp);
 void dlg_listbox_del(dlgcontrol *ctrl, dlgparam *dp, int index);

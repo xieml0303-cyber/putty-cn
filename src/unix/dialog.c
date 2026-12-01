@@ -362,6 +362,16 @@ void dlg_editbox_set_readonly(dlgcontrol *ctrl, dlgparam *dp, bool readonly)
     gtk_editable_set_editable(GTK_EDITABLE(entry), !readonly);
 }
 
+/*
+ * cn: Windows 专属的 digit-only 输入过滤在 GTK 前端没有对应实现。
+ * 配置逻辑照常跑（config_port_handler 仍会拦非数字），这里只补空实现，
+ * 保证 Unix 前端能链接。
+ */
+void dlg_editbox_set_digit_limit(dlgcontrol *ctrl, dlgparam *dp,
+                                 int maxdigits)
+{
+}
+
 char *dlg_editbox_get_utf8(dlgcontrol *ctrl, dlgparam *dp)
 {
     struct uctrl *uc = dlg_find_byctrl(dp, ctrl);
