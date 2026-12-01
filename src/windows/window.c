@@ -154,6 +154,160 @@ static unsigned cn_fkey_action_to_idm(int action)
     }
 }
 
+/*
+ * cn: 菜单括号里的快捷键提示（2026-12-01）。
+ *
+ * 原菜单项写作「新会话(&W)」—— 括号里的 &W 是 Alt 助记符。主人要求
+ * 已绑定 F 键的项目把括号换成实际键位，如「新会话(F1)」。没绑定的
+ * 项目保留原字母助记符，Alt+字母 照常可用。
+ *
+ * 这里从 Conf 反查：对每个菜单动作找当前绑到它的 F 键（取最小的那个
+ * F 号，正常配置下每个动作只会绑一个）。改键位后重设菜单文字即可
+ * 实时联动。
+ */
+static const char *cn_fkey_label(int n)
+{
+    static const char *labels[12] = {
+        "F1", "F2", "F3", "F4", "F5", "F6",
+        "F7", "F8", "F9", "F10", "F11", "F12"
+    };
+    return (n >= 0 && n < 12) ? labels[n] : "";
+}
+
+/*
+ * 返回 action 当前绑定的 F 键标签；未绑定返回 NULL。
+ * 一个动作理论上可被多个 F 键绑到，取编号最小的一个作为菜单提示。
+ */
+static const char *cn_action_fkey_label(Conf *conf, int action)
+{
+    for (int i = 0; i < 12; i++)
+        if (conf_get_int(conf, cn_fkey_conf_keys[i]) == action)
+            return cn_fkey_label(i);
+    return NULL;
+}
+
+/*
+ * 把菜单项文字里的 (&X) / (X) 替换成实际 F 键提示。
+ * 返回新分配的字符串，调用方负责 sfree；没有 F 键绑定时返回 NULL，
+ * 表示调用方应保留原文（含 Alt 助记符）。
+ *
+ * 识别两种写法：(&W)（有 Alt 助记符）与不带 & 的括号。只替换最后
+ * 一个 "(..." 到 ')' 的片段，菜单文字里只有一个括号提示。
+ */
+static char *cn_menu_text_with_fkey(const char *text, const char *fkey)
+{
+    const char *open, *close;
+    size_t prefix_len;
+
+    if (!fkey || !*fkey || !text)
+        return NULL;
+    open = strrchr(text, '(');
+    if (!open)
+        return NULL;
+    close = strchr(open, ')');
+    if (!close)
+        return NULL;
+    prefix_len = (size_t)(open - text);
+    return dupprintf("%.*s(%s)", (int)prefix_len, text, fkey);
+}
+
+/*
+ * 重设一个菜单项的文字：有 F 键就换成键位提示，否则恢复原始文字。
+ * 用 SetMenuItemInfoW 只改 MIIM_STRING —— 绝不能碰 MIIM_STATE，否则
+ * 在线/离线的置灰状态会被覆盖（ModifyMenu 的 MF_ENABLED 就会干这事）。
+ */
+static void cn_set_menu_item_text(HMENU menu, UINT id, const char *original,
+                                  Conf *conf)
+{
+    static const struct { unsigned idm; int action; } idm_actions[] = {
+        { IDM_NEWSESS, CN_FKEY_NEWSESS },
+        { IDM_RESTART, CN_FKEY_RESTART },
+        { IDM_LOGSTART, CN_FKEY_LOGSTART },
+        { IDM_LOGSTOP, CN_FKEY_LOGSTOP },
+        { IDM_RESET, CN_FKEY_RESET },
+        { IDM_FULLSCREEN, CN_FKEY_FULLSCREEN },
+        { IDM_COPYALL, CN_FKEY_COPYALL },
+        { IDM_XFER, CN_FKEY_XFER },
+        { IDM_COPYSESSION, CN_FKEY_COPYSESSION },
+        { IDM_SCROLLTOP, CN_FKEY_SCROLLTOP },
+        { IDM_SCROLLBOTTOM, CN_FKEY_SCROLLBOTTOM },
+        { IDM_SHOWLOG, CN_FKEY_SHOWLOG },
+        { IDM_DUPSESS, CN_FKEY_DUPSESS },
+        { IDM_CLRSB, CN_FKEY_CLRSB },
+        { IDM_RECONF, CN_FKEY_RECONF },
+    };
+    int action = 0;
+    const char *fkey = NULL;
+    char *text;
+    wchar_t *w;
+    MENUITEMINFOW mii;
+
+    for (size_t i = 0; i < lenof(idm_actions); i++)
+        if (idm_actions[i].idm == id) {
+            action = idm_actions[i].action;
+            break;
+        }
+    fkey = cn_action_fkey_label(conf, action);
+    text = fkey ? cn_menu_text_with_fkey(original, fkey) : NULL;
+    w = cn_w(text ? text : original);
+    if (w) {
+        memset(&mii, 0, sizeof(mii));
+        mii.cbSize = sizeof(mii);
+        mii.fMask = MIIM_STRING;
+        mii.dwTypeData = w;
+        mii.cch = (UINT)wcslen(w);
+        SetMenuItemInfoW(menu, id, FALSE, &mii);
+        sfree(w);
+    }
+    if (text)
+        sfree(text);
+}
+
+/*
+ * 按当前 Conf 重设所有相关菜单项的括号提示。菜单刚建好时调一次，
+ * 「会话设置 → 应用」后再调一次 —— 后者由 reconfig_apply 保证键位改动
+ * 当场反映到菜单文字上，不用重开窗口。
+ */
+static void cn_sync_fkey_menu_labels(WinGuiSeat *wgs)
+{
+    if (!wgs->conf)
+        return;
+
+    if (wgs->menu_session) {
+        cn_set_menu_item_text(wgs->menu_session, IDM_NEWSESS,
+                              "新会话(&W)...", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_session, IDM_RECONF,
+                              "会话设置(&G)...", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_session, IDM_RESTART,
+                              "重启会话(&R)", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_session, IDM_XFER,
+                              "文件传输(&F)...", wgs->conf);
+    }
+    if (wgs->menu_log) {
+        cn_set_menu_item_text(wgs->menu_log, IDM_LOGSTART,
+                              "开始记录日志(&S)", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_log, IDM_LOGSTOP,
+                              "停止记录日志(&T)", wgs->conf);
+    }
+    if (wgs->menu_func) {
+        cn_set_menu_item_text(wgs->menu_func, IDM_SHOWLOG,
+                              "事件日志(&E)", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_func, IDM_COPYALL,
+                              "全部复制到剪贴板(&O)", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_func, IDM_RESET,
+                              "清屏(&T)", wgs->conf);
+        cn_set_menu_item_text(wgs->menu_func, IDM_CLRSB,
+                              "清空回滚内容(&L)", wgs->conf);
+    }
+    for (size_t i = 0; i < lenof(wgs->popup_menus); i++) {
+        HMENU m = wgs->popup_menus[i].menu;
+        if (!m)
+            continue;
+        cn_set_menu_item_text(m, IDM_CLRSB, "清空回滚内容(&L)", wgs->conf);
+        cn_set_menu_item_text(m, IDM_FULLSCREEN, "全屏(&F)", wgs->conf);
+    }
+}
+
 #define IDM_SPECIAL_MIN 0x0400
 #define IDM_SPECIAL_MAX 0x0800
 
@@ -674,6 +828,9 @@ static void close_session(void *vctx)
         DeleteMenu(wgs->popup_menus[i].menu, IDM_RESTART, MF_BYCOMMAND);
         cn_insert_menu(wgs->popup_menus[i].menu, IDM_DUPSESS,
                    MF_BYCOMMAND | MF_ENABLED, IDM_RESTART, "重启会话(&R)");
+        /* 括号提示按当前键位动态覆盖（断线重连后会重建这一项）。 */
+        cn_set_menu_item_text(wgs->popup_menus[i].menu, IDM_RESTART,
+                              "重启会话(&R)", wgs->conf);
     }
 
     /*
@@ -1173,6 +1330,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
                 cn_append_menu(m, MF_ENABLED, IDM_HELP, "帮助(&H)");
             /* 关于/帮助按钮已按改造移除，菜单里不再保留「关于」项。 */
         }
+
+        /*
+         * cn: 所有菜单项建齐后按当前键位把括号提示换成 F1/F2 等。
+         * 必须在上面的 cn_sync_log_menu/cn_sync_session_menus 之后，
+         * 免得置灰状态被顺手改掉（这里只动 MIIM_STRING）。
+         */
+        cn_sync_fkey_menu_labels(wgs);
     }
 
     /*
@@ -2913,6 +3077,12 @@ static void reconfig_apply(void *vctx)
      * now, so that hitting Apply has a visible effect straight away.
      */
     term_update(wgs->term);
+
+    /*
+     * cn: 会话设置里可能改了本地 F 键绑定，菜单括号提示要当场跟着变，
+     * 不能等重开窗口（2026-12-01 主人要求实时联动）。
+     */
+    cn_sync_fkey_menu_labels(wgs);
 
     /* These settings are now what a subsequent cancel reverts to. */
     conf_free(ctx->applied);
