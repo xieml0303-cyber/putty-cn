@@ -9085,6 +9085,20 @@ static LRESULT CALLBACK cn_menuspin_proc(HWND hwnd, UINT msg,
 
     switch (msg) {
       case WM_TIMER:
+        /*
+         * cn: 小转圈归主窗/配置框所有，owner 最小化时 Windows 通常会
+         * 自动隐藏 owned popup。这里再兜一层：万一 owner 已最小化而
+         * 自己还可见，主动藏起来，免得孤立地挂在桌面最前。
+         */
+        {
+            HWND owner = GetWindow(hwnd, GW_OWNER);
+            if (owner && IsIconic(owner) && IsWindowVisible(hwnd)) {
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+        }
+        if (!sw)
+            return 0;
         sw->loading.frame++;
         /* 每帧擦底重画：18px 小窗闪不出来，残影必须干净。 */
         InvalidateRect(hwnd, NULL, TRUE);
@@ -9150,7 +9164,7 @@ static BOOL CALLBACK cn_find_xfer_button_child(HWND hwnd, LPARAM lp)
     return TRUE;
 }
 
-static bool cn_find_config_xfer_button(RECT *out)
+static bool cn_find_config_xfer_button(RECT *out, HWND *owner_out)
 {
     HWND dlg = NULL;
     wchar_t cls[64], title[128];
@@ -9183,8 +9197,11 @@ static bool cn_find_config_xfer_button(RECT *out)
     }
     if (!dlg)
         return false;
-    return EnumChildWindows(dlg, cn_find_xfer_button_child, (LPARAM)out)
-        ? false : true;   /* 回调返回 FALSE 表示已找到并填好 out */
+    if (!EnumChildWindows(dlg, cn_find_xfer_button_child, (LPARAM)out))
+        return false;
+    if (owner_out)
+        *owner_out = dlg;
+    return true;
 }
 
 /* 建锚点旁小转圈；找不到锚点（独立启动等）就不显示。 */
@@ -9203,11 +9220,14 @@ static void cn_loading_create(HWND parent, SftpWin *sw)
      */
     {
         RECT mr;
+        HWND owner = NULL;
         bool on_menu = parent && cn_find_xfer_menu_item(parent, &mr);
         bool have = on_menu;
 
+        if (on_menu)
+            owner = parent;
         if (!have)
-            have = cn_find_config_xfer_button(&mr);
+            have = cn_find_config_xfer_button(&mr, &owner);
         if (have) {
             int ssize = cn_dpi(18);
             int sx = on_menu
@@ -9224,16 +9244,18 @@ static void cn_loading_create(HWND parent, SftpWin *sw)
                 RegisterClassW(&wc);
             }
             /*
-             * cn: TOPMOST 只许在「打开过程」这一小段时间存在。
-             * 打开函数的所有返回点（成功/失败/创建失败）都必须先
-             * cn_loading_destroy() 再返回，绝不能让这个 18px 置顶窗
-             * 残留——2026-11-06 事故里它就是因为失败分支被模态框
-             * 堵住而一直挂在全屏最前。
+             * cn: 小转圈只许在「打开过程」这一小段时间存在。
+             *
+             * 关键修复：它必须归触发它的 PuTTY 主窗/配置框所有，且
+             * 不能带 WS_EX_TOPMOST。旧实现是 NULL owner + TOPMOST 的
+             * 独立 popup，主窗一最小化，锚点跟着没了，18px 小窗却仍
+             * 挂在全屏最前，正是主人截图里的现象。改成 owned popup 后
+             * Windows 会随 owner 最小化自动隐藏它。
              */
             sw->loading.menuspin = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 spinclass, NULL, WS_POPUP,
-                sx, sy, ssize, ssize, NULL, NULL, inst, NULL);
+                sx, sy, ssize, ssize, owner, NULL, inst, NULL);
             if (sw->loading.menuspin) {
                 /*
                  * cn: menuspin 的回调要取动画状态，而它属于这个 sw；
