@@ -9071,6 +9071,57 @@ static void cn_result_mark_draw(HDC hdc, const RECT *rc, const SftpWin *sw)
 }
 
 /*
+ * cn: owner 这条顶层窗口链现在是否占着前台。
+ *
+ * 用 GA_ROOTOWNER 把两侧都归到「根 owner」再比：这样子窗口弹出的
+ * 下拉列表、owned 的对话框都算同一条链，不会因为临时弹出个 combo
+ * 列表就把小转圈误判成「切走了」而闪一下。
+ *
+ * 拿不到前台窗口时按「算在」处理，宁可显示也不要莫名其妙地藏掉。
+ */
+static bool cn_owner_is_active(HWND owner)
+{
+    HWND fg = GetForegroundWindow();
+
+    if (!fg)
+        return true;
+    return GetAncestor(fg, GA_ROOTOWNER) == GetAncestor(owner, GA_ROOTOWNER);
+}
+
+/*
+ * cn: 按「owner 链是否前台」校正小转圈显隐。timer 与创建时共用。
+ */
+static void cn_menuspin_update_visibility(HWND hwnd)
+{
+    HWND owner = GetWindow(hwnd, GW_OWNER);
+    bool want = true;
+
+    if (owner) {
+        want = !IsIconic(owner) && IsWindowVisible(owner) &&
+               cn_owner_is_active(owner);
+    }
+    if (want != !!IsWindowVisible(hwnd)) {
+        ShowWindow(hwnd, want ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (want)
+            UpdateWindow(hwnd);
+    }
+    if (!want)
+        return;
+    /*
+     * cn: 显示期间要在「非置顶层」里排最上。
+     *
+     * 传输窗口本身也是同一 owner 的 owned 窗口，且比转圈晚创建，
+     * 按 Windows 默认 z-order 会盖在转圈前面 —— 这正是 2026-12-04
+     * 摘掉 TOPMOST 后「转圈完全不显」的另一半原因。用 HWND_TOP
+     * 只在本层拔尖，不会跑到别的程序前面去。
+     */
+    if (!GetWindow(hwnd, GW_HWNDPREV))
+        return;
+    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+/*
  * 锚点旁小转圈的过程：自己的 timer 推帧；转圈结束后定格为勾或叉。
  */
 static LRESULT CALLBACK cn_menuspin_proc(HWND hwnd, UINT msg,
@@ -9086,16 +9137,20 @@ static LRESULT CALLBACK cn_menuspin_proc(HWND hwnd, UINT msg,
     switch (msg) {
       case WM_TIMER:
         /*
-         * cn: 小转圈归主窗/配置框所有，owner 最小化时 Windows 通常会
-         * 自动隐藏 owned popup。这里再兜一层：万一 owner 已最小化而
-         * 自己还可见，主动藏起来，免得孤立地挂在桌面最前。
+         * cn: 小转圈的显隐完全跟着 owner 走，不靠 TOPMOST 硬顶。
+         *
+         * 规则：owner 或者它 owned 的窗口占据前台，就显示；切到别的
+         * 程序、或 owner 已最小化，就把自己藏起来。这样「转圈压着菜单/
+         * 按钮」和「切走时不留孤儿图标」两件事同时成立。
+         *
+         * 2026-12-04 教训：早先版本靠 WS_EX_TOPMOST 保证可见，结果切
+         * 到任何别的程序它都悬在最上；去掉 TOPMOST 又会被 owner 压到
+         * 后面彻底不可见。显隐必须主动判断，不能交给 z-order。
          */
         {
-            HWND owner = GetWindow(hwnd, GW_OWNER);
-            if (owner && IsIconic(owner) && IsWindowVisible(hwnd)) {
-                ShowWindow(hwnd, SW_HIDE);
+            cn_menuspin_update_visibility(hwnd);
+            if (!IsWindowVisible(hwnd))
                 return 0;
-            }
         }
         if (!sw)
             return 0;
@@ -9197,7 +9252,14 @@ static bool cn_find_config_xfer_button(RECT *out, HWND *owner_out)
     }
     if (!dlg)
         return false;
-    if (!EnumChildWindows(dlg, cn_find_xfer_button_child, (LPARAM)out))
+    /*
+     * ⚠️ 返回值语义别搞反：EnumChildWindows 在回调返回 FALSE（即已找到、
+     * 提前停止）时返回 FALSE。所以「枚举正常跑完」= 没找到，返回 false；
+     * 「提前中断」= 找到了，返回 true。
+     * 2026-12-04 曾经把这里写成 if(!EnumChildWindows) return false，
+     * 结果找到按钮反而报找不到，小转圈永远不创建，就是那次「不显示」。
+     */
+    if (EnumChildWindows(dlg, cn_find_xfer_button_child, (LPARAM)out))
         return false;
     if (owner_out)
         *owner_out = dlg;
@@ -9244,17 +9306,18 @@ static void cn_loading_create(HWND parent, SftpWin *sw)
                 RegisterClassW(&wc);
             }
             /*
-             * cn: 小转圈只许在「打开过程」这一小段时间存在。
+             * cn: 小转圈只许在「打开过程」这一小段时间存在，且不能污染
+             * 别的程序。
              *
-             * 必须保留 WS_EX_TOPMOST，否则 owner 窗口一激活就把
-             * 18px 的小 popup 压到后面，用户根本看不见（2026-12-04
-             * 回归：为修最小化残留去掉 TOPMOST 后，转圈彻底不显）。
-             * 但 owner 必须设成触发它的主窗/配置框：这样点别的窗口
-             * 时它跟着 owner 退到后面，owner 最小化时 Windows 自动
-             * 隐藏它，WM_TIMER 里还有一层 IsIconic 兜底。
+             * 2026-12-04 第二轮教训：WS_EX_TOPMOST 与 owner 是一对死结——
+             *   · 带 TOPMOST：owner 最小化/切走它仍悬在桌面最前（主人截图）；
+             *   · 去 TOPMOST：owner 一激活就把它压到后面，彻底不显。
+             * 结论是「别交给 z-order 决定」，改成显隐由代码判断：
+             * owner 链占前台才显示，否则 SW_HIDE。见
+             * cn_menuspin_update_visibility()，timer 每帧校一次。
              */
             sw->loading.menuspin = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 spinclass, NULL, WS_POPUP,
                 sx, sy, ssize, ssize, owner, NULL, inst, NULL);
             if (sw->loading.menuspin) {
@@ -9265,8 +9328,10 @@ static void cn_loading_create(HWND parent, SftpWin *sw)
                 SetWindowLongPtrW(sw->loading.menuspin, GWLP_USERDATA,
                                   (LONG_PTR)sw);
                 SetTimer(sw->loading.menuspin, 1, 33, NULL);
-                ShowWindow(sw->loading.menuspin, SW_SHOWNOACTIVATE);
-                UpdateWindow(sw->loading.menuspin);
+                /* 首帧也走同一套判据，避免创建瞬间就抢镜。 */
+                cn_menuspin_update_visibility(sw->loading.menuspin);
+                if (IsWindowVisible(sw->loading.menuspin))
+                    UpdateWindow(sw->loading.menuspin);
             }
         }
     }
@@ -9296,6 +9361,11 @@ static void cn_loading_dwell(SftpWin *sw, int msec)
         DWORD wait = (DWORD)msec - (GetTickCount() - start);
         DWORD r = MsgWaitForMultipleObjects(0, NULL, FALSE, wait,
                                             QS_ALLINPUT);
+        /*
+         * 定格阶段 timer 已经停了，显隐得在这里手动校：主人这时候切去
+         * 别的程序，勾/叉同样不许赖在最前面。
+         */
+        cn_menuspin_update_visibility(sw->loading.menuspin);
         if (r == WAIT_OBJECT_0) {
             while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
                 TranslateMessage(&msg);
