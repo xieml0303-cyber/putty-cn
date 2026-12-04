@@ -528,7 +528,7 @@ static void ssh1_login_process_queue(PacketProtocolLayer *ppl)
                         blobstart, blobend - blobstart);
                 }
 
-                ppl_logevent("①Pageant 中有 %；②Pageant 已加载 %"SIZEu" 个 SSH-1 密钥", nkeys);
+                ppl_logevent("Pageant 已加载 %"SIZEu" 个 SSH-1 密钥", nkeys);
 
                 if (s->publickey_blob) {
                     /*

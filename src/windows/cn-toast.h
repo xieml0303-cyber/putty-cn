@@ -20,6 +20,9 @@
 #ifndef PUTTY_CN_TOAST_H
 #define PUTTY_CN_TOAST_H
 
+#include <windows.h>
+#include <stdbool.h>
+
 /*
  * 下面两个常量放在头文件里，是因为界面自检要拿它们卡住节奏（停留
  * 时长必须正好 1.52 秒）。其余阶段枚举、配色、帧数都是实现细节，

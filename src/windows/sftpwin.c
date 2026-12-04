@@ -1182,7 +1182,6 @@ static int cn_icon_for(SftpWin *sw, bool is_dir)
 static struct {
     int col;                    /* 0=名称 1=大小 2=时间 */
     bool asc;                   /* true=升序 */
-    bool remote;                /* true=远端列表（决定名称编码） */
 } cn_sort_ctx;
 
 static int cn_sort_cmp(const void *pa, const void *pb)
@@ -1245,7 +1244,7 @@ static int cn_sort_cmp(const void *pa, const void *pb)
 }
 
 static void cn_sort_entries(SftpEntry *entries, size_t count, int col,
-                            bool asc, bool remote)
+                            bool asc)
 {
     if (!entries || count < 2)
         return;
@@ -1253,7 +1252,6 @@ static void cn_sort_entries(SftpEntry *entries, size_t count, int col,
         col = 0;
     cn_sort_ctx.col = col;
     cn_sort_ctx.asc = asc;
-    cn_sort_ctx.remote = remote;
     qsort(entries, count, sizeof(SftpEntry), cn_sort_cmp);
 }
 
@@ -1272,7 +1270,6 @@ static void cn_sort_entries(SftpEntry *entries, size_t count, int col,
 static void cn_header_click(HWND header, int col)
 {
     SftpWin *sw = the_sftpwin;
-    HWND list;
     bool remote;
 
     if (!sw || col < 0 || col > 2)
@@ -1286,10 +1283,8 @@ static void cn_header_click(HWND header, int col)
         HWND hl = (HWND)SendMessageW(sw->local_list, LVM_GETHEADER, 0, 0);
         HWND hr = (HWND)SendMessageW(sw->remote_list, LVM_GETHEADER, 0, 0);
         if (header == hr) {
-            list = sw->remote_list;
             remote = true;
         } else if (header == hl) {
-            list = sw->local_list;
             remote = false;
         } else {
             return;
@@ -1340,7 +1335,6 @@ static void cn_header_click(HWND header, int col)
      * 实际上两栏各记各的状态，所以只重画自己这一个即可。
      */
     InvalidateRect(header, NULL, TRUE);
-    (void)list;
 }
 
 /*
@@ -1374,8 +1368,7 @@ static void cn_fill_list(SftpWin *sw, HWND list, SftpEntry *entries,
      */
     cn_sort_entries(entries, count,
                     remote ? sw->sort_col_remote : sw->sort_col_local,
-                    remote ? sw->sort_asc_remote : sw->sort_asc_local,
-                    remote);
+                    remote ? sw->sort_asc_remote : sw->sort_asc_local);
 
     ListView_DeleteAllItems(list);
 
@@ -1420,11 +1413,10 @@ static void cn_fill_list(SftpWin *sw, HWND list, SftpEntry *entries,
 
 /* 取列表里第一个选中项的名字；没有选中返回 NULL。
  *
- * remote 决定名字还原成哪种编码：远端名字要以 UTF-8 交还给 SFTP，
- * 本地名字以系统代码页交还给 Win32。两边必须和填充列表时的解码
- * 方式对称，否则中文名一进目录就找不到（显示用的解码和回传用的
- * 编码不一致，等于自己给自己制造了一个坏路径）。 */
-static char *cn_selected_name(HWND list, bool *is_dir, bool remote)
+ * 列表里存的是宽字符显示文本，交还给 SFTP / Win32 时统一转 UTF-8：
+ * 远端名字本来就是 UTF-8，本地名字在填充时也已转成 UTF-8，两边对称，
+ * 中文名不会因为编码来回转换而找不到。 */
+static char *cn_selected_name(HWND list, bool *is_dir)
 {
     int idx = ListView_GetNextItem(list, -1, LVNI_SELECTED);
     if (idx < 0)
@@ -1438,8 +1430,7 @@ static char *cn_selected_name(HWND list, bool *is_dir, bool remote)
 }
 
 /* 选中项全部名字，用于多选传输。 */
-static char **cn_selected_all(HWND list, size_t *count, bool **dirs,
-                              bool remote)
+static char **cn_selected_all(HWND list, size_t *count, bool **dirs)
 {
     char **names = NULL;
     size_t n = 0, size = 0;
@@ -4131,9 +4122,8 @@ static bool cn_confirm_save_build(HWND parent, const char *changes,
     bool font_owned;
     HDC hdc;
     SIZE sz = { 0, 0 };
-    int m, lh, list_h, w, h, cw, ch, x, y, ytop;
+    int m, lh, list_h, w, h, cw, ch, x, y;
     int qicon_size = cn_dpi(48);
-    int content_h = 0;              /* 内容区高 = max(清单, 图标) */
     int needw = 0, listw_text = 0, needw_head = 0;
     /* cn: 自绘清单的行内装饰尺寸，定宽与绘制共用这两个值。 */
     /*
@@ -4149,7 +4139,6 @@ static bool cn_confirm_save_build(HWND parent, const char *changes,
     int bw[3] = { 0, 0, 0 };
     int bw_n = 2;
     bool truncated = false;
-    POINT pt;
     wchar_t *wtitle, *wlist;
     char *listtxt;
     /* 文案：未指定就沿用「确认保存」那套默认说法。 */
@@ -4325,15 +4314,6 @@ static bool cn_confirm_save_build(HWND parent, const char *changes,
         fprintf(stderr, "[cs] parsed %d change rows (structured=%d)\n",
                 cb->changes ? (int)cb->changes->n : -1,
                 structured ? (int)structured->n : -1);
-
-    /*
-     * cn: 清单区起始高度（首行之下）。
-     *
-     * 清单高度这里先不急着定 —— 文字要自动折行，折行后的行数取决于
-     * 「窗口最终宽度减去图标与边距」，而窗口宽度是下面才定下来的。
-     * 所以 list_h 挪到宽度确定之后用 DT_CALCRECT 实测（见下）。
-     */
-    ytop = m + lh + cn_dpi(6);
 
     /*
      * 内容宽度测量：取「首行说明」与「清单最长一行」的较宽者。
@@ -5838,7 +5818,7 @@ static void cn_do_transfer(SftpWin *sw, bool to_remote)
 
     /* 源列表是远端时，名字要以 UTF-8 还原（见 cn_selected_all 注释）。 */
     names = cn_selected_all(to_remote ? sw->local_list : sw->remote_list,
-                            &count, &dirs, !to_remote);
+                            &count, &dirs);
     if (count == 0) {
         cn_set_status(sw, "先在列表里选一个文件。");
         return;
@@ -6355,7 +6335,7 @@ static void cn_do_delete(SftpWin *sw, bool remote)
     size_t count = 0;
     bool *dirs = NULL;
     char **names = cn_selected_all(remote ? sw->remote_list : sw->local_list,
-                                   &count, &dirs, remote);
+                                   &count, &dirs);
     int done = 0, failed = 0;
     char *last_err = NULL;
 
@@ -6432,7 +6412,7 @@ static void cn_do_rename(SftpWin *sw, bool remote)
     /* 远端名字走 UTF-8，本地名字走系统代码页，两边对称。 */
     UINT cp = CP_UTF8;
     char *oldname = cn_selected_name(remote ? sw->remote_list
-                                            : sw->local_list, &is_dir, remote);
+                                            : sw->local_list, &is_dir);
     char *errmsg = NULL;
     bool ok = false;
 
@@ -6621,7 +6601,6 @@ static int cn_column_content_width(HWND list, int subitem,
  *
  * 必须等列表填完数据后调用（此时滚动条与内容都确定了）。
  */
-static int cn_dpi(int logical);
 
 static void cn_fit_columns_ex(SftpWin *sw, bool keep_name)
 {
@@ -7582,7 +7561,7 @@ static bool cn_start_drag(SftpWin *sw, HWND list, bool from_remote)
     char **names;
     HRESULT hr;
 
-    names = cn_selected_all(list, &count, &dirs, from_remote);
+    names = cn_selected_all(list, &count, &dirs);
     if (!names || count == 0) {
         sfree(names);
         sfree(dirs);
@@ -7817,13 +7796,11 @@ static bool cn_is_our_header(HWND header)
  * 「YYYY-MM-DD HH:MM」），本列最多吃到「客户区 − 那两个下限」。三列
  * 最小合计都放不下时按比例分，绝不返回一个会让总宽溢出的值。
  */
-static int cn_clamp_column(SftpWin *sw, HWND list, int col, int want)
+static int cn_clamp_column(HWND list, int col, int want)
 {
     RECT cr;
     int avail, min_size, min_time, min_self, others, cap;
     int widths[3];
-
-    (void)sw;
 
     if (cn_in_fit || !list || col < 0 || col > 2)
         return want;
@@ -8465,7 +8442,7 @@ static LRESULT CALLBACK cn_list_proc(HWND hwnd, UINT msg, WPARAM wparam,
     if (msg == LVM_SETCOLUMNWIDTH && the_sftpwin) {
         int col = (int)wparam;
         int want = (int)(short)LOWORD(lparam);
-        int clamped = cn_clamp_column(the_sftpwin, hwnd, col, want);
+        int clamped = cn_clamp_column(hwnd, col, want);
         return CallWindowProcW(cn_list_oldproc, hwnd, msg, (WPARAM)col,
                                (LPARAM)(short)clamped);
     }
@@ -9058,7 +9035,7 @@ static BOOL CALLBACK cn_find_xfer_button_child(HWND hwnd, LPARAM lp)
 static bool cn_find_config_xfer_button(RECT *out, HWND *owner_out)
 {
     HWND dlg = NULL;
-    wchar_t cls[64], title[128];
+    wchar_t cls[64];
 
     /*
      * 枚举本进程可见顶层窗口，按类名 PuTTYConfigBox 认配置框。
@@ -10741,7 +10718,7 @@ void sftp_selftest_window(Conf *conf)
                 e[i].size = sizes[i];
                 e[i].mtime = times[i];
             }
-            cn_sort_entries(e, 6, 0, asc == 1, false);
+            cn_sort_entries(e, 6, 0, asc == 1);
 
             /*
              * 名称升序：两个目录在前（adir < bdir），随后文件按自然序
@@ -10799,13 +10776,13 @@ void sftp_selftest_window(Conf *conf)
                 e[i].size = sizes[i];
                 e[i].mtime = times[i];
             }
-            cn_sort_entries(e, 6, 1, true, false);
+            cn_sort_entries(e, 6, 1, true);
             SW_CHECK(!e[0].is_dir && !e[1].is_dir && !e[2].is_dir &&
                      !e[3].is_dir && e[4].is_dir && e[5].is_dir,
                      "大小升序文件在目录上方");
             SW_CHECK(e[0].size == 10 && e[3].size == 300,
                      "大小升序文件段按大小排列");
-            cn_sort_entries(e, 6, 1, false, false);
+            cn_sort_entries(e, 6, 1, false);
             SW_CHECK(!e[0].is_dir && !e[1].is_dir && !e[2].is_dir &&
                      !e[3].is_dir && e[4].is_dir && e[5].is_dir,
                      "大小降序文件仍在目录上方（反向断言）");
@@ -10822,10 +10799,10 @@ void sftp_selftest_window(Conf *conf)
                 e[i].size = sizes[i];
                 e[i].mtime = times[i];
             }
-            cn_sort_entries(e, 6, 2, true, false);
+            cn_sort_entries(e, 6, 2, true);
             SW_CHECK(e[0].mtime == 100 && e[5].mtime == 4000,
                      "时间升序按时间排列");
-            cn_sort_entries(e, 6, 2, false, false);
+            cn_sort_entries(e, 6, 2, false);
             SW_CHECK(e[0].mtime == 4000 && e[5].mtime == 100,
                      "时间降序首项为最新");
         }

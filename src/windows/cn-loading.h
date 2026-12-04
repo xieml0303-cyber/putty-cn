@@ -22,6 +22,7 @@
 #define PUTTY_CN_LOADING_H
 
 #include <windows.h>
+#include <stdbool.h>
 
 /* 结果状态。NONE 表示还在转圈。 */
 #define CN_LOADING_DONE_NONE  0

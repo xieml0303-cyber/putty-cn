@@ -3923,7 +3923,7 @@ static LRESULT CALLBACK combo_dim_subclass(
         if (p && p->dim && !p->grabbing) {
             PAINTSTRUCT ps;
             RECT r;
-            HDC hdc = BeginPaint(hwnd, &ps);
+            BeginPaint(hwnd, &ps);
 
             /*
              * The picture has to match the control as it is now: if

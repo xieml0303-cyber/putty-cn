@@ -247,7 +247,7 @@ static bool ssh1_connection_filter_queue(struct ssh1_connection_state *s)
             if (!c || c->halfopen != expect_halfopen) {
                 ssh_remote_error(
                     s->ppl.ssh, "SSH 通道已被关闭\n"
-                    "（收到远端 %s，本地通道号 %u）",
+                    "（收到远端 %s，通道状态 %s，本地通道号 %u）",
                     ssh1_pkt_type(pktin->type),
                     !c ? "不存在" : c->halfopen ? "半开" : "已打开",
                     localid);

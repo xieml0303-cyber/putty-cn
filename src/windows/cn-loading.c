@@ -11,7 +11,6 @@
  * 两个入口都能直接复用。
  */
 
-#include "putty.h"
 #include <math.h>       /* sin/cos：8 段式转圈 */
 #include "cn-loading.h"
 
