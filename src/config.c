@@ -1749,6 +1749,16 @@ struct sessionsaver_data {
     char **folders;
     int nfolders;
     /*
+     * cn: history / folders 是否已从注册表读过。
+     *
+     * refresh_history 以前每次（过滤词每敲一个字、进目录、重命名回填）
+     * 都重读一遍注册表，纯属白扔。改为缓存在这两个字段里：本模块内的
+     * 增删改名会显式置 false，切换回会话页时也置 false，其余情况直接
+     * 复用内存里的列表。外部程序手改注册表要等下次强制刷新才看得到，
+     * 这个降级可以接受。
+     */
+    bool history_loaded;
+    /*
      * cn: 会话历史过滤词（主机名输入框的内容）。
      * NULL 或空串表示不过滤；非空时 refresh_history 只列 host / label
      * 含该子串的会话，目录行显示其内命中的条目数。
@@ -2395,6 +2405,12 @@ static void cn_adopt_current_folder(struct sessionsaver_data *ssd, Conf *conf)
  * want_id 指定重建后要选中哪一行的 id，传 CN_NO_SELECT 则尽量保持当前
  * 选中不变。
  */
+/* cn: 本模块改动了历史/目录，下一次 refresh_history 必须重读注册表。 */
+static void cn_history_invalidate(struct sessionsaver_data *ssd)
+{
+    ssd->history_loaded = false;
+}
+
 static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
                             int want_id)
 {
@@ -2413,10 +2429,13 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
             keep = dlg_listbox_getid(ssd->listbox, dlg, cur);
     }
 
-    free_recent_conns(ssd->history, ssd->nhistory);
-    ssd->history = get_recent_conns(&ssd->nhistory);
-    free_recent_folders(ssd->folders, ssd->nfolders);
-    ssd->folders = get_recent_folders(&ssd->nfolders);
+    if (!ssd->history_loaded) {
+        free_recent_conns(ssd->history, ssd->nhistory);
+        ssd->history = get_recent_conns(&ssd->nhistory);
+        free_recent_folders(ssd->folders, ssd->nfolders);
+        ssd->folders = get_recent_folders(&ssd->nfolders);
+        ssd->history_loaded = true;
+    }
 
     /*
      * 当前目录可能刚被删掉或改了名（右键菜单、别处手改注册表），这时
@@ -2672,6 +2691,7 @@ static void cn_new_folder(struct sessionsaver_data *ssd, dlgparam *dlg)
      * 否则建完了却在列表上看不见它，只剩一个「按钮没反应」的观感。
      */
     ssd->cur_folder[0] = '\0';
+    cn_history_invalidate(ssd);
     refresh_history(ssd, dlg, CN_NO_SELECT);
 
     /*
@@ -2694,6 +2714,7 @@ static void cn_new_folder(struct sessionsaver_data *ssd, dlgparam *dlg)
             del_recent_folder(name);      /* 清空名字 = 不要这个目录 */
         else if (strcmp(edited, name))
             rename_recent_folder(name, edited);
+        cn_history_invalidate(ssd);
         refresh_history(ssd, dlg, CN_NO_SELECT);
     }
 }
@@ -2734,6 +2755,7 @@ static void cn_rename_row(struct sessionsaver_data *ssd, dlgparam *dlg,
                              "%s", name);
             }
         }
+        cn_history_invalidate(ssd);
         refresh_history(ssd, dlg, CN_NO_SELECT);
         return;
     }
@@ -2756,6 +2778,7 @@ static void cn_rename_row(struct sessionsaver_data *ssd, dlgparam *dlg,
                                       ssd->history[id].port,
                                       ssd->history[id].username, name);
         }
+        cn_history_invalidate(ssd);
         refresh_history(ssd, dlg, id);
     }
 }
@@ -2783,6 +2806,7 @@ static void cn_show_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
             cn_rename_row(ssd, dlg, hwnd, row);
         } else if (cmd == CN_SESS_MENU_DELETE) {
             del_recent_folder(ssd->folders[fidx]);
+            cn_history_invalidate(ssd);
             refresh_history(ssd, dlg, CN_NO_SELECT);
         }
         return;
@@ -2801,6 +2825,7 @@ static void cn_show_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
         set_recent_conn_folder(ssd->history[id].host,
                                ssd->history[id].port,
                                ssd->history[id].username, "");
+        cn_history_invalidate(ssd);
         refresh_history(ssd, dlg, id);
     } else if (cmd >= CN_SESS_MENU_MOVE_BASE &&
                cmd - CN_SESS_MENU_MOVE_BASE < ssd->nfolders) {
@@ -2809,6 +2834,7 @@ static void cn_show_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
                                ssd->history[id].port,
                                ssd->history[id].username,
                                ssd->folders[f]);
+        cn_history_invalidate(ssd);
         /*
          * 移进去之后这条会话就离开当前视图了：根层不显示归类过的，
          * 目录内不显示别的目录的。选中落到目标目录行上，顺手让用户
@@ -3229,8 +3255,14 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
         (struct sessionsaver_data *)ctrl->context.p;
 
     if (event == EVENT_REFRESH) {
-        if (ctrl == ssd->listbox)
+        if (ctrl == ssd->listbox) {
+            /*
+             * 切页回来 / 首次显示会话页：强制重读一次注册表，外部改动
+             * （别的进程新增会话）也能跟上。
+             */
+            cn_history_invalidate(ssd);
             refresh_history(ssd, dlg, CN_NO_SELECT);
+        }
         /*
          * 按钮外观 / 显隐依赖协议与主机端口，任何一次面板刷新都重算
          * 一遍（切页回来时控件是新建的，状态必须重新施加）。
@@ -3559,6 +3591,7 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                     del_recent_conn(ssd->history[id].host,
                                     ssd->history[id].port,
                                     ssd->history[id].username);
+                    cn_history_invalidate(ssd);
                     refresh_history(ssd, dlg, CN_NO_SELECT);
                 } else if (CN_IS_FOLDER_ID(id)) {
                     /*
@@ -3568,6 +3601,7 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                     int f = CN_FOLDER_OF_ID(id);
                     if (f >= 0 && f < ssd->nfolders) {
                         del_recent_folder(ssd->folders[f]);
+                        cn_history_invalidate(ssd);
                         refresh_history(ssd, dlg, CN_NO_SELECT);
                     }
                 } else {

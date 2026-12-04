@@ -1,6 +1,11 @@
 #include "putty.h"
 #include "storage.h"
 
+/* cn: 文件传输窗口界面自检默认编入；-DCN_SFTP_SELFTEST=0 时裁掉。 */
+#ifndef CN_SFTP_SELFTEST
+#define CN_SFTP_SELFTEST 1
+#endif
+
 extern bool sesslist_demo_mode;
 extern Filename *dialog_box_demo_screenshot_filename;
 static strbuf *demo_terminal_data = NULL;
@@ -303,6 +308,7 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
          */
         sftp_selftest_list(conf, sftp_list_path);
         cleanup_exit(0);
+#if CN_SFTP_SELFTEST
     } else if (sftp_win_selftest) {
         /* cn: 界面自检，检查完自己销毁窗口退出。 */
         sftp_selftest_window(conf);
@@ -323,6 +329,7 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
         /* cn: 「连接/文件传输」前改动确认自检。 */
         sftp_selftest_confirm_launch();
         cleanup_exit(0);
+#endif
     } else if (confirm_launch_show) {
         /* cn: 真把该弹窗显示出来，供人工看图/截图。 */
         sftp_show_confirm_launch();

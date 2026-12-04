@@ -35,6 +35,7 @@
 
 #include "putty.h"
 #include "cn-toast.h"
+#include "cn-dpi.h"
 
 #define CN_TOAST_IN       0
 #define CN_TOAST_HOLD     1
@@ -49,30 +50,7 @@
 #define CN_TOAST_FG    RGB(0xff, 0xff, 0xff)
 #define CN_TOAST_EDGE  RGB(0x3a, 0x42, 0x50)
 
-/* 逻辑像素 -> 物理像素。 */
-static int cn_toast_dpi(int logical)
-{
-    /*
-     * DPI 只取一次。本进程没有 DPI 感知声明，跑在系统 DPI 虚拟化下，
-     * 进程内的 DPI 恒定，缓存一份即可 —— 这个函数在摆位和测量里被反复
-     * 调用，每次都 GetDC(NULL) 是白扔开销。
-     */
-    static int cached_dpi = 0;
-
-    if (!cached_dpi) {
-        HDC dc = GetDC(NULL);
-        int dpi = 96;
-
-        if (dc) {
-            int d = GetDeviceCaps(dc, LOGPIXELSX);
-            ReleaseDC(NULL, dc);
-            if (d > 0)
-                dpi = d;
-        }
-        cached_dpi = dpi;
-    }
-    return MulDiv(logical, cached_dpi, 96);
-}
+/* 逻辑像素 -> 物理像素见 cn-dpi.h。 */
 
 /*
  * 取绘制字体。
@@ -117,7 +95,7 @@ static bool cn_toast_measure(CnToast *t, int *out_w, int *out_h)
     RECT need = { 0, 0, 0, 0 };
     HDC hdc;
     HFONT old;
-    int padx = cn_toast_dpi(22), pady = cn_toast_dpi(13);
+    int padx = cn_dpi(22), pady = cn_dpi(13);
 
     if (!t->text || !*t->text)
         return false;
@@ -126,7 +104,7 @@ static bool cn_toast_measure(CnToast *t, int *out_w, int *out_h)
     if (!hdc)
         return false;
     old = SelectObject(hdc, cn_toast_font(t));
-    need.right = cn_toast_dpi(4000);      /* 给够宽，只为量出单行文字宽度 */
+    need.right = cn_dpi(4000);      /* 给够宽，只为量出单行文字宽度 */
     DrawTextW(hdc, t->text, -1, &need,
               DT_CALCRECT | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_SINGLELINE);
     SelectObject(hdc, old);
@@ -199,7 +177,7 @@ static void cn_toast_place(CnToast *t, int slide)
     if (t->pos == CN_TOAST_CENTER) {
         pt.y = (cr.top + cr.bottom) / 2;   /* 客户区垂直中点，gap 不参与 */
     } else {
-        pt.y = cn_toast_dpi(t->gap);
+        pt.y = cn_dpi(t->gap);
         if (t->pos == CN_TOAST_TOP)
             pt.y = cr.top + pt.y;          /* 从客户区顶部往下让出 gap */
         else
@@ -228,7 +206,7 @@ static void cn_toast_round(HWND hwnd)
     if (!GetClientRect(hwnd, &rc))
         return;
     rgn = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1,
-                             cn_toast_dpi(14), cn_toast_dpi(14));
+                             cn_dpi(14), cn_dpi(14));
     if (rgn)
         SetWindowRgn(hwnd, rgn, TRUE);
 }
@@ -291,7 +269,7 @@ static void cn_toast_tick(CnToast *t)
     if (t->phase == CN_TOAST_IN) {
         alpha = 255 * t->tick / CN_TOAST_IN_FRAMES;
         /* 滑入：起始外偏 8 逻辑像素，随帧数线性收拢到 0。 */
-        slide = cn_toast_dpi(8) * (CN_TOAST_IN_FRAMES - t->tick) /
+        slide = cn_dpi(8) * (CN_TOAST_IN_FRAMES - t->tick) /
                 CN_TOAST_IN_FRAMES;
     } else if (t->phase == CN_TOAST_OUT) {
         alpha = 255 * (CN_TOAST_OUT_FRAMES - t->tick) /
@@ -428,7 +406,7 @@ void cn_toast_show(CnToast *t, HWND owner, HFONT font,
     t->phase = CN_TOAST_IN;
     t->tick = 0;
     SetLayeredWindowAttributes(t->hwnd, 0, 0, LWA_ALPHA);
-    cn_toast_place(t, cn_toast_dpi(8));
+    cn_toast_place(t, cn_dpi(8));
     SetTimer(t->hwnd, CN_TOAST_TIMER, CN_TOAST_FRAME_MS, NULL);
     InvalidateRect(t->hwnd, NULL, TRUE);
 }

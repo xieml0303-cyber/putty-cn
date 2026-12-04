@@ -7,6 +7,11 @@ enable_testing()
 
 set(CMAKE_C_STANDARD 99)
 
+# cn: 文件传输窗口的界面自检入口（-sftp-win / -sftp-open-fail /
+# -confirm-*-selftest）默认编入发布版，方便随时回归；裁剪发行包时用
+# -DCN_SFTP_SELFTEST=OFF 去掉 sftpwin.c 末尾那一整段自检代码。
+option(CN_SFTP_SELFTEST "Include SFTP window self-test entry points" ON)
+
 include(cmake/setup.cmake)
 
 # Scan the docs directory first, so that when we start calling

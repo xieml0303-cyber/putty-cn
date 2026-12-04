@@ -90,6 +90,7 @@ add_executable(putty
   cn-crash-trace.c
   cn-toast.c
   cn-loading.c
+  cn-inputbox.c
   cn-passbox-icons.c
   cn-folder-icon.c
   ${CMAKE_SOURCE_DIR}/ssh/sftp.c
@@ -105,6 +106,8 @@ target_link_libraries(putty
   utils
   ${platform_libraries})
 set_target_properties(putty PROPERTIES WIN32_EXECUTABLE ON)
+target_compile_definitions(putty PRIVATE
+  CN_SFTP_SELFTEST=$<BOOL:${CN_SFTP_SELFTEST}>)
 installed_program(putty)
 
 # cn: puttytel 目标已移除（它在本汉化分支里无法链接，且从未维护）。

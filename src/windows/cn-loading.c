@@ -13,29 +13,7 @@
 
 #include <math.h>       /* sin/cos：8 段式转圈 */
 #include "cn-loading.h"
-
-/*
- * cn: DPI 折算。sftpwin.c 里也有一份，但那个是 static 的，模块化之后
- * 这里独立算一份，避免跨文件耦合。逻辑值与物理值的换算规则完全一致。
- */
-static int cn_loading_dpi(int logical)
-{
-    static int cached_dpi = 0;
-
-    if (!cached_dpi) {
-        HDC dc = GetDC(NULL);
-        int dpi = 96;
-
-        if (dc) {
-            int d = GetDeviceCaps(dc, LOGPIXELSX);
-            ReleaseDC(NULL, dc);
-            if (d > 0)
-                dpi = d;
-        }
-        cached_dpi = dpi;
-    }
-    return MulDiv(logical, cached_dpi, 96);
-}
+#include "cn-dpi.h"
 
 /* 8 段式转圈：8 条径向短线，亮度沿圆周递减，frame 递增即旋转。 */
 static void cn_loading_spinner_draw(HDC hdc, int frame, int cx, int cy, int r)
@@ -49,7 +27,7 @@ static void cn_loading_spinner_draw(HDC hdc, int frame, int cx, int cy, int r)
         int y2 = cy + (int)(sa * r);
         /* 头部最亮（接近黑），尾部渐隐到浅灰。 */
         int v = 60 + i * 24;
-        HPEN pen = CreatePen(PS_SOLID, cn_loading_dpi(2), RGB(v, v, v));
+        HPEN pen = CreatePen(PS_SOLID, cn_dpi(2), RGB(v, v, v));
         HGDIOBJ old = SelectObject(hdc, pen);
 
         MoveToEx(hdc, x1, y1, NULL);
@@ -65,7 +43,7 @@ static void cn_loading_mark_draw(HDC hdc, const RECT *rc, int done)
     COLORREF c = (done == CN_LOADING_DONE_OK)
         ? RGB(16, 124, 16)      /* Windows 主题绿 */
         : RGB(196, 43, 28);     /* Windows 主题红 */
-    HPEN pen = CreatePen(PS_SOLID, cn_loading_dpi(3), c);
+    HPEN pen = CreatePen(PS_SOLID, cn_dpi(3), c);
     HGDIOBJ old = SelectObject(hdc, pen);
     int w = rc->right - rc->left, h = rc->bottom - rc->top;
 
@@ -167,7 +145,7 @@ static LRESULT CALLBACK cn_loading_proc(HWND hwnd, UINT msg,
                                     rc.right / 2, rc.bottom / 2,
                                     (rc.bottom < rc.right ? rc.bottom
                                                           : rc.right) / 2
-                                    - cn_loading_dpi(1));
+                                    - cn_dpi(1));
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -205,11 +183,11 @@ void cn_loading_create_side(CnLoading *ld, HWND owner,
     if (owner && !IsWindow(owner))
         owner = NULL;
 
-    ssize = cn_loading_dpi(18);
+    ssize = cn_dpi(18);
     /* 贴左：锚点左缘再往左让出 4px；贴右：锚点右缘再往右让出 3px。 */
     sx = place_right
-        ? mr.right + cn_loading_dpi(3)
-        : mr.left - ssize - cn_loading_dpi(4);
+        ? mr.right + cn_dpi(3)
+        : mr.left - ssize - cn_dpi(4);
     sy = mr.top + ((mr.bottom - mr.top) - ssize) / 2;
 
     if (!GetClassInfoW(inst, spinclass, &wc)) {

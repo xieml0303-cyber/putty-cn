@@ -46,6 +46,8 @@
 #include "sftpxfer.h"
 #include "cn-toast.h"   /* 传输结果提示条，与会话窗口菜单反馈共用一套 */
 #include "cn-loading.h" /* 连接中的小转圈与勾叉，与配置框「连接」共用一套 */
+#include "cn-dpi.h"     /* 逻辑像素 -> 物理像素，全局唯一口径 */
+#include "cn-inputbox.h" /* 单行输入弹窗（新建目录 / 重命名） */
 /* 图标资源 ID（IDI_SFTPXFER），与 putty.rc 共用同一份编号。 */
 #include "putty-rc.h"
 
@@ -307,175 +309,6 @@ static void cn_place_center(int w, int h, int *outx, int *outy)
 static void cn_msg(HWND parent, const char *text, const char *title, UINT flags)
 {
     cn_ask(parent, text, title, flags);
-}
-
-/* ----------------------------------------------------------------------
- * 单行输入框。
- *
- * 系统没有现成的「输入一行文字」对话框，TaskDialog 又要 Vista 以上且
- * 用法啰嗦，这里自己搭一个小模态窗口：一个标签、一个编辑框、确定取消。
- */
-
-typedef struct InputBox {
-    HWND dlg, edit, ok, cancel;
-    wchar_t *result;            /* 确定后指向编辑框内容副本 */
-    int resultcap;
-    bool accepted;
-} InputBox;
-
-static LRESULT CALLBACK cn_input_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
-                                         LPARAM lparam)
-{
-    InputBox *ib = (InputBox *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-
-    switch (msg) {
-      case WM_COMMAND:
-        if (LOWORD(wparam) == IDOK && ib) {
-            GetWindowTextW(ib->edit, ib->result, ib->resultcap);
-            ib->accepted = true;
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        if (LOWORD(wparam) == IDCANCEL) {
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        break;
-      case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
-
-/*
- * 弹输入框，接受则把文字写回 buf 并返回 true。
- */
-static bool cn_input_box(HWND parent, const char *title, const char *prompt,
-                         wchar_t *buf, int cap)
-{
-    static const wchar_t classname[] = L"PuTTYSftpInputBox";
-    HINSTANCE inst = GetModuleHandle(NULL);
-    WNDCLASSW wc;
-    InputBox ib;
-    HWND hwnd;
-    MSG msg;
-    int x, y, w = 380, h = 170;
-    RECT prc;
-
-    memset(&ib, 0, sizeof(ib));
-    ib.result = buf;
-    ib.resultcap = cap;
-
-    if (!GetClassInfoW(inst, classname, &wc)) {
-        memset(&wc, 0, sizeof(wc));
-        wc.lpfnWndProc = cn_input_wndproc;
-        wc.hInstance = inst;
-        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-        wc.lpszClassName = classname;
-        RegisterClassW(&wc);
-    }
-
-    /* 居中到父窗口 */
-    if (parent && GetWindowRect(parent, &prc)) {
-        x = prc.left + (prc.right - prc.left - w) / 2;
-        y = prc.top + (prc.bottom - prc.top - h) / 2;
-    } else {
-        x = y = CW_USEDEFAULT;
-    }
-
-    {
-        wchar_t *wtitle = dup_mb_to_wc(CP_UTF8, title);
-        hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, classname, wtitle,
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                               x, y, w, h, parent, NULL, inst, NULL);
-        sfree(wtitle);
-    }
-    if (!hwnd)
-        return false;
-
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)&ib);
-    ib.dlg = hwnd;
-
-    {
-        wchar_t *wprompt = dup_mb_to_wc(CP_UTF8, prompt);
-        HWND label = CreateWindowExW(0, L"STATIC", wprompt,
-                                      WS_CHILD | WS_VISIBLE,
-                                      16, 16, w - 48, 20, hwnd, NULL,
-                                      inst, NULL);
-        SendMessageW(label, WM_SETFONT,
-                     (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
-        sfree(wprompt);
-    }
-
-    ib.edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", buf,
-                               WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                               ES_AUTOHSCROLL,
-                               16, 44, w - 48, 24, hwnd, (HMENU)100,
-                               inst, NULL);
-    SendMessageW(ib.edit, WM_SETFONT,
-                 (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
-    /* 全选，方便直接改名字 */
-    SendMessageW(ib.edit, EM_SETSEL, 0, -1);
-
-    ib.ok = CreateWindowW(L"BUTTON", L"确定",
-                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                           w - 190, 88, 80, 28, hwnd, (HMENU)IDOK, inst, NULL);
-    ib.cancel = CreateWindowW(L"BUTTON", L"取消",
-                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                               w - 100, 88, 80, 28, hwnd, (HMENU)IDCANCEL,
-                               inst, NULL);
-    SendMessageW(ib.ok, WM_SETFONT,
-                 (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
-    SendMessageW(ib.cancel, WM_SETFONT,
-                 (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
-
-    if (parent)
-        EnableWindow(parent, FALSE);
-
-    ShowWindow(hwnd, SW_SHOW);
-    SetFocus(ib.edit);
-
-    /*
-     * 本地模态循环。
-     *
-     * ⚠️ 别用 IsDialogMessageW：本窗是自绘 WS_POPUP，没有对话框模板，
-     * 它会把消息按「父窗是对话框」去解释，实测会把文件传输主窗最小化
-     * （历史遗留：早先「确认覆盖」弹窗也踩过同一个坑）。
-     *
-     * 这里只需要 Esc 取消、Enter 确认两条，其余（Tab 在输入框与按钮间
-     * 切换）交给默认过程 —— 系统对 WS_TABSTOP 子控件本来就有基本支持。
-     */
-    while (IsWindow(hwnd) && GetMessageW(&msg, NULL, 0, 0)) {
-        bool mine = (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd));
-
-        if (mine && msg.message == WM_KEYDOWN) {
-            if (msg.wParam == VK_ESCAPE) {
-                DestroyWindow(hwnd);
-                break;
-            }
-            if (msg.wParam == VK_RETURN) {
-                SendMessageW(hwnd, WM_COMMAND,
-                             MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)ib.ok);
-                continue;
-            }
-        }
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-
-    if (parent) {
-        EnableWindow(parent, TRUE);
-        /*
-         * 模态弹窗关闭后把焦点还给父窗：不这么做的话，Windows 只把
-         * Z 序往后挪一格（不置底、不最小化），全屏窗口一盖上去，
-         * 看起来就像传输窗口「收进任务栏」了（主人 2026-11-26 实测）。
-         */
-        SetForegroundWindow(parent);
-    }
-
-    return ib.accepted;
 }
 
 static void cn_set_status(SftpWin *sw, const char *text)
@@ -1182,6 +1015,13 @@ static int cn_icon_for(SftpWin *sw, bool is_dir)
 static struct {
     int col;                    /* 0=名称 1=大小 2=时间 */
     bool asc;                   /* true=升序 */
+    /*
+     * cn: 名称列的宽字符副本。qsort 比较器拿不到下标，只能靠「元素地址
+     * 减数组首地址」定位；排序前一次性把 count 个名称转成 wchar_t，
+     * 比较器里直接用，省掉每次比较 2~4 次 dup_mb_to_wc 的分配与释放。
+     */
+    const SftpEntry *base;
+    wchar_t **names;
 } cn_sort_ctx;
 
 static int cn_sort_cmp(const void *pa, const void *pb)
@@ -1214,13 +1054,9 @@ static int cn_sort_cmp(const void *pa, const void *pb)
         else r = 0;
         break;
       default: {                       /* 名称 */
-        wchar_t *wa = dup_mb_to_wc(CP_UTF8,
-                                   a->name);
-        wchar_t *wb = dup_mb_to_wc(CP_UTF8,
-                                   b->name);
+        wchar_t *wa = cn_sort_ctx.names[a - cn_sort_ctx.base];
+        wchar_t *wb = cn_sort_ctx.names[b - cn_sort_ctx.base];
         r = StrCmpLogicalW(wa, wb);
-        sfree(wa);
-        sfree(wb);
         break;
       }
     }
@@ -1231,13 +1067,9 @@ static int cn_sort_cmp(const void *pa, const void *pb)
      * 「自己抖动」，看着像 bug。
      */
     if (r == 0 && cn_sort_ctx.col != 0) {
-        wchar_t *wa = dup_mb_to_wc(CP_UTF8,
-                                   a->name);
-        wchar_t *wb = dup_mb_to_wc(CP_UTF8,
-                                   b->name);
+        wchar_t *wa = cn_sort_ctx.names[a - cn_sort_ctx.base];
+        wchar_t *wb = cn_sort_ctx.names[b - cn_sort_ctx.base];
         r = StrCmpLogicalW(wa, wb);
-        sfree(wa);
-        sfree(wb);
     }
 
     return cn_sort_ctx.asc ? r : -r;
@@ -1250,9 +1082,23 @@ static void cn_sort_entries(SftpEntry *entries, size_t count, int col,
         return;
     if (col < 0 || col > 2)
         col = 0;
+
+    /* 先一次性转好全部名称，比较器里不再分配/释放。 */
+    wchar_t **names = snewn(count, wchar_t *);
+    for (size_t i = 0; i < count; i++)
+        names[i] = dup_mb_to_wc(CP_UTF8, entries[i].name);
+
     cn_sort_ctx.col = col;
     cn_sort_ctx.asc = asc;
+    cn_sort_ctx.base = entries;
+    cn_sort_ctx.names = names;
     qsort(entries, count, sizeof(SftpEntry), cn_sort_cmp);
+    cn_sort_ctx.base = NULL;
+    cn_sort_ctx.names = NULL;
+
+    for (size_t i = 0; i < count; i++)
+        sfree(names[i]);
+    sfree(names);
 }
 
 /*
@@ -1470,8 +1316,15 @@ static void cn_refresh_local(SftpWin *sw)
     size_t count = 0;
     SftpEntry *entries = sftp_local_list(sw->localdir, &count, &errmsg);
 
+    /*
+     * 批量填充期间关掉重绘：删空、逐行插入、设列宽全部做完再一次性
+     * 重画，避免每一行都触发一次重排/闪烁（大目录下差别明显）。
+     */
+    SendMessageW(sw->local_list, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(sw->local_list);
     if (!entries) {
+        SendMessageW(sw->local_list, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(sw->local_list, NULL, TRUE);
         cn_set_status(sw, errmsg ? errmsg : "无法读取本地目录。");
         sfree(errmsg);
         /* 列表已经被清空，上传按钮必须跟着回到禁用态。 */
@@ -1483,6 +1336,8 @@ static void cn_refresh_local(SftpWin *sw)
     cn_set_text(sw->local_path, sw->localdir);
     /* 行数变了，竖向滚动条可能刚出现，列宽要跟着重算。 */
     cn_fit_columns(sw);
+    SendMessageW(sw->local_list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(sw->local_list, NULL, TRUE);
     /* 重填后选中项全没了，上传按钮要跟着回到禁用态。 */
     cn_update_transfer_buttons(sw);
 }
@@ -1500,8 +1355,11 @@ static void cn_refresh_remote(SftpWin *sw)
     }
 
     entries = sftp_xfer_list(sw->sx, sw->remotedir, &count, &errmsg);
+    SendMessageW(sw->remote_list, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(sw->remote_list);
     if (!entries) {
+        SendMessageW(sw->remote_list, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(sw->remote_list, NULL, TRUE);
         cn_set_status(sw, errmsg ? errmsg : "无法读取远端目录。");
         sfree(errmsg);
         cn_update_transfer_buttons(sw);
@@ -1511,6 +1369,8 @@ static void cn_refresh_remote(SftpWin *sw)
     sftp_entries_free(entries, count);
     cn_set_text(sw->remote_path, sw->remotedir);
     cn_fit_columns(sw);
+    SendMessageW(sw->remote_list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(sw->remote_list, NULL, TRUE);
     /* 重填后选中项全没了，下载按钮要跟着回到禁用态。 */
     cn_update_transfer_buttons(sw);
 }
@@ -6746,43 +6606,9 @@ static void cn_fit_columns(SftpWin *sw)
     cn_fit_columns_ex(sw, false);
 }
 
-/* ----------------------------------------------------------------------
- * DPI 折算。
- *
- * 这个进程没有 DPI 感知声明，CreateWindowExW / MoveWindow 收到的都是
- * 物理像素。而布局里那一堆尺寸（按钮宽高、边距、列宽下限）是按「逻辑
- * 像素」定的观感，直接用会在高分屏上缩成一小撮、在 100% 屏上又偏胖。
- *
- * 所以凡是给界面用的固定尺寸，都必须过一遍 cn_dpi：它把逻辑值折算成本
- * 机实际要用的物理像素。窗口尺寸那处早就在这么做了（MulDiv(1000, dpi,
- * 96)），这里把口径统一成一个函数，省得各处各算各的。
+/*
+ * DPI 折算见 cn-dpi.h：逻辑像素 -> 物理像素，全工程只有这一份口径。
  */
-static int cn_dpi(int logical)
-{
-    /*
-     * DPI 只取一次。
-     *
-     * 原来每次调用都 GetDC(NULL) + GetDeviceCaps，实测单次约 4.4 微秒；
-     * 这个函数在布局、列宽测量、绘制里被调用几十次（列宽那段还要按行
-     * 循环调），累计就是白扔的开销。本进程没有 DPI 感知声明，跑在系统
-     * DPI 虚拟化下，进程内的 DPI 恒定，缓存一份即可。
-     */
-    static int cached_dpi = 0;
-
-    if (!cached_dpi) {
-        HDC dc = GetDC(NULL);
-        int dpi = 96;
-
-        if (dc) {
-            int d = GetDeviceCaps(dc, LOGPIXELSX);
-            ReleaseDC(NULL, dc);
-            if (d > 0)
-                dpi = d;
-        }
-        cached_dpi = dpi;
-    }
-    return MulDiv(logical, cached_dpi, 96);
-}
 
 static void cn_layout(SftpWin *sw)
 {
@@ -7835,10 +7661,22 @@ static int cn_clamp_column(HWND list, int col, int want)
 
     cap = avail - others;
 
-    /* 本列自己的下限，别被拖成 0 宽看不见。 */
-    min_size = 76;
-    min_time = 150;
-    min_self = (col == 1) ? min_size : (col == 2) ? min_time : 40;
+    /*
+     * 本列自己的下限。与 cn_fit_columns_ex 同口径：按列表当前字体实测
+     * 内容宽（不足时退回逻辑像素估值），再留左右各 10 的边距 —— 不再
+     * 写死旧字体时代的 76 / 150，否则换 DPI 或换字体后两处会打架。
+     */
+    min_size = cn_column_content_width(list, 1, L"大小");
+    if (min_size < 0)
+        min_size = cn_dpi(40);
+    min_size += cn_dpi(10) * 2;
+
+    min_time = cn_column_content_width(list, 2, L"修改时间");
+    if (min_time < 0)
+        min_time = cn_dpi(90);
+    min_time += cn_dpi(10) * 2;
+
+    min_self = (col == 1) ? min_size : (col == 2) ? min_time : cn_dpi(40);
 
     if (cap < min_self) {
         /*
@@ -7847,7 +7685,7 @@ static int cn_clamp_column(HWND list, int col, int want)
          */
         int other[2], n = 0, rest, a, b, sa, sb;
 
-        if (avail < 40 + 76 + 150) {
+        if (avail < cn_dpi(40) + min_size + min_time) {
             /* 客户区实在太小，三列均分。 */
             return avail / 3;
         }
@@ -7871,19 +7709,19 @@ static int cn_clamp_column(HWND list, int col, int want)
         }
 
         /* 另两列不低于各自下限，缺口由对方让。 */
-        if (other[0] == 1 && sa < 76) {
-            sb -= (76 - sa);
-            sa = 76;
-        } else if (other[0] == 2 && sa < 150) {
-            sb -= (150 - sa);
-            sa = 150;
+        if (other[0] == 1 && sa < min_size) {
+            sb -= (min_size - sa);
+            sa = min_size;
+        } else if (other[0] == 2 && sa < min_time) {
+            sb -= (min_time - sa);
+            sa = min_time;
         }
-        if (other[1] == 1 && sb < 76) {
-            sa -= (76 - sb);
-            sb = 76;
-        } else if (other[1] == 2 && sb < 150) {
-            sa -= (150 - sb);
-            sb = 150;
+        if (other[1] == 1 && sb < min_size) {
+            sa -= (min_size - sb);
+            sb = min_size;
+        } else if (other[1] == 2 && sb < min_time) {
+            sa -= (min_time - sb);
+            sb = min_time;
         }
         if (sa < 0)
             sa = 0;
@@ -9623,6 +9461,17 @@ void sftp_window_detached(Conf *conf)
         DispatchMessageW(&msg);
     }
 }
+
+/*
+ * cn: 界面自检代码（-sftp-win / -sftp-open-fail / -confirm-*-selftest）
+ * 默认编入，便于回归；发行裁剪时用 CMake 的 -DCN_SFTP_SELFTEST=OFF
+ * 去掉本文件末尾这一整段（辅助函数到文件结束都是自检专用）。
+ */
+#ifndef CN_SFTP_SELFTEST
+#define CN_SFTP_SELFTEST 1
+#endif
+
+#if CN_SFTP_SELFTEST
 
 /* ----------------------------------------------------------------------
  * 界面自检：putty -sftp-win
@@ -12430,3 +12279,5 @@ void sftp_selftest_confirm_launch(void)
 
 #undef SW_CHECK
 }
+
+#endif /* CN_SFTP_SELFTEST */
