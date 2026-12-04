@@ -9246,14 +9246,15 @@ static void cn_loading_create(HWND parent, SftpWin *sw)
             /*
              * cn: 小转圈只许在「打开过程」这一小段时间存在。
              *
-             * 关键修复：它必须归触发它的 PuTTY 主窗/配置框所有，且
-             * 不能带 WS_EX_TOPMOST。旧实现是 NULL owner + TOPMOST 的
-             * 独立 popup，主窗一最小化，锚点跟着没了，18px 小窗却仍
-             * 挂在全屏最前，正是主人截图里的现象。改成 owned popup 后
-             * Windows 会随 owner 最小化自动隐藏它。
+             * 必须保留 WS_EX_TOPMOST，否则 owner 窗口一激活就把
+             * 18px 的小 popup 压到后面，用户根本看不见（2026-12-04
+             * 回归：为修最小化残留去掉 TOPMOST 后，转圈彻底不显）。
+             * 但 owner 必须设成触发它的主窗/配置框：这样点别的窗口
+             * 时它跟着 owner 退到后面，owner 最小化时 Windows 自动
+             * 隐藏它，WM_TIMER 里还有一层 IsIconic 兜底。
              */
             sw->loading.menuspin = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
                 spinclass, NULL, WS_POPUP,
                 sx, sy, ssize, ssize, owner, NULL, inst, NULL);
             if (sw->loading.menuspin) {
