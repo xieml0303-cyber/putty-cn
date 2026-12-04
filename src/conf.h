@@ -27,6 +27,29 @@
  *    session data at all.
  */
 
+/*
+ * cn: 终端语法高亮（按规则给屏幕文本着色）的默认规则。
+ * 规则文本每行一条，三个字段以制表符分隔：
+ *     匹配内容 <TAB> 颜色索引 <TAB> 标志位
+ * 颜色索引即调色板索引：0-7 为 ANSI 普通色（黑、红、绿、黄、蓝、紫、
+ * 青、白），8-15 为对应的粗体色。标志位相加：1 正则  2 区分大小写
+ * 4 整词匹配  8 加粗  16 下划线。
+ * 正则按 PCRE2 语法书写，默认不区分大小写；整词匹配指命中内容的前后
+ * 不能是英文字母、数字或下划线（与是否勾选「正则」无关，对两种规则
+ * 都生效）。预置的正则规则用「前后不是字母数字」的写法代替 \b 作
+ * 边界，这样紧贴汉字的关键词也能命中。
+ * 解析与匹配见 terminal/cn-highlight.c，界面见 config.c 的「窗口/高亮」。
+ */
+#define CN_HL_DEFAULT_RULES                                               \
+    "down\t1\t4\n"                                                        \
+    "up\t2\t4\n"                                                          \
+    "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t1\n" \
+    "(?<![A-Za-z0-9_])(?:unassigned|warnings?|warn|degraded|standby|discarded|disabled)(?![A-Za-z0-9_])\t3\t1\n" \
+    "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t1\n" \
+    "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t5\t1\n" \
+    "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t13\t1\n" \
+    "(?<![A-Za-z0-9_])(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t4\t1\n"
+
 CONF_OPTION(host,
     VALUE_TYPE(STR),
     DEFAULT_STR(""),
@@ -1349,4 +1372,27 @@ CONF_OPTION(winclass,
     VALUE_TYPE(STR),
     DEFAULT_STR(""),
     SAVE_KEYWORD("WindowClass"),
+)
+
+/*
+ * cn: 终端语法高亮（按规则给屏幕文本着色）。
+ * hl_rules 的格式与默认值见文件开头的 CN_HL_DEFAULT_RULES。
+ * 颜色只记调色板索引，调色板的取值来自 CONF_colours，所以导入或修改
+ * 配色之后，高亮颜色自动跟随，规则本身不需要带颜色值。
+ * hl_alt_screen 控制在备用屏幕（vim、less 这类全屏程序）里是否也着色。
+ */
+CONF_OPTION(hl_enable,
+    VALUE_TYPE(BOOL),
+    DEFAULT_BOOL(false),
+    SAVE_KEYWORD("CNHighlightEnable"),
+)
+CONF_OPTION(hl_alt_screen,
+    VALUE_TYPE(BOOL),
+    DEFAULT_BOOL(true),
+    SAVE_KEYWORD("CNHighlightAltScreen"),
+)
+CONF_OPTION(hl_rules,
+    VALUE_TYPE(STR),
+    DEFAULT_STR(CN_HL_DEFAULT_RULES),
+    SAVE_KEYWORD("CNHighlightRules"),
 )

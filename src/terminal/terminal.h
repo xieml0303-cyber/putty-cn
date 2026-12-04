@@ -7,6 +7,7 @@
 #define PUTTY_TERMINAL_H
 
 #include "tree234.h"
+#include "cn-highlight.h"
 
 struct beeptime {
     struct beeptime *next;
@@ -255,6 +256,16 @@ struct terminal_tag {
      * the default.
      */
     Conf *conf;
+
+    /*
+     * cn: 语法高亮。hl 是按 CONF_hl_rules 解析出的规则集；规则每变一次
+     * hl_version 递增，用来让 hl_cache 里按屏幕行缓存的匹配结果失效。
+     * hl_cache 的元素类型定义在 terminal.c；匹配器实现在 cn-highlight.c。
+     */
+    cn_highlight *hl;
+    unsigned long hl_version;
+    struct hl_row_cache *hl_cache;
+    int hl_cache_rows;
 
     /*
      * GUI implementations of seat_output call term_out, but it can

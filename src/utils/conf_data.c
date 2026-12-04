@@ -266,6 +266,13 @@ static const struct { int key; const char *cn; } cn_option_names[] = {
     { CONF_ssh_hklist,     "主机密钥算法" },
     { CONF_ssh_cipherlist, "加密算法" },
     /*
+     * cn: 终端语法高亮（2026-12-05）。规则一项是多行文本，清单里只报
+     * 条数，见 conf_describe_changes_struct 的 CONF_TYPE_STR 分支。
+     */
+    { CONF_hl_enable, "启用语法高亮" },
+    { CONF_hl_alt_screen, "全屏程序中也启用语法高亮" },
+    { CONF_hl_rules, "语法高亮规则" },
+    /*
      * cn: 本地 F 键绑定（2026-11-26）。12 项各自的中文名，改动清单会
      * 显示成「F3 本地快捷键：开始日志 → 无」这种一眼能懂的形式。
      */
@@ -1073,6 +1080,28 @@ bool conf_equal(const Conf *a, const Conf *b)
  * CONF_protocol is special-cased to display protocol names rather
  * than raw enum numbers.
  */
+/*
+ * cn: 数一段多行文本里有内容的行数（高亮规则每行一条）。空文本算 0 条；
+ * 只有空白字符的行不计。
+ */
+static int cn_count_rule_lines(const char *s)
+{
+    int n = 0;
+    bool in_line = false;
+
+    if (!s)
+        return 0;
+    for (; *s; s++) {
+        if (*s == '\n') {
+            in_line = false;
+        } else if (!in_line && *s != '\r' && *s != ' ' && *s != '\t') {
+            in_line = true;
+            n++;
+        }
+    }
+    return n;
+}
+
 CnChangeList *conf_describe_changes_struct(const Conf *baseline,
                                            const Conf *current)
 {
@@ -1171,10 +1200,25 @@ CnChangeList *conf_describe_changes_struct(const Conf *baseline,
           case CONF_TYPE_STR: {
             const char *a = conf_get_str(baseline, key);
             const char *b = conf_get_str(current, key);
-            if (strcmp(a, b) != 0)
-                cn_change_add(list, cn_option_display_name(key),
-                              *a ? a : "(空)", *b ? b : "(空)",
-                              CN_CHG_OTHER);
+            if (strcmp(a, b) != 0) {
+                /*
+                 * cn: 高亮规则是多行文本，每行一条。整段印出来既看不清，
+                 * 也会把确认框撑变形，所以只报条数。
+                 */
+                if (key == CONF_hl_rules) {
+                    char abuf[32], bbuf[32];
+                    snprintf(abuf, sizeof(abuf), "%d 条",
+                             cn_count_rule_lines(a));
+                    snprintf(bbuf, sizeof(bbuf), "%d 条",
+                             cn_count_rule_lines(b));
+                    cn_change_add(list, cn_option_display_name(key),
+                                  abuf, bbuf, CN_CHG_OTHER);
+                } else {
+                    cn_change_add(list, cn_option_display_name(key),
+                                  *a ? a : "(空)", *b ? b : "(空)",
+                                  CN_CHG_OTHER);
+                }
+            }
             break;
           }
           case CONF_TYPE_STR_AMBI: {
