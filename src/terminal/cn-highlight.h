@@ -67,14 +67,16 @@ int cn_highlight_colour(const cn_highlight *hl, int idx);
 int cn_highlight_flags(const cn_highlight *hl, int idx);
 
 /*
- * 解析一行规则（不含结尾换行）。成功返回 true 并填写各输出参数，
- * 任何输出参数都可以传 NULL 表示不要。pattern 指向 line 内部并以 NUL
- * 结尾（函数会在副本上截断，调用方要保留需自己复制；实现保证不修改
- * 传入的 line）。失败返回 false，并把中文说明写入 err（err_size 字节；
+ * 解析一行规则（不含结尾换行）。成功返回 true 并填写各输出参数；
+ * 任何输出参数都可以传 NULL 表示不要。pattern 非 NULL 时收到匹配内容
+ * 的副本（NUL 结尾，调用方 sfree()）；失败时不写 *pattern，调用方无需
+ * 释放。line 不会被修改。
+ * 失败返回 false，并把中文说明写入 err（err_size 字节，含结尾 NUL；
  * err 为 NULL 时忽略）。
  *
  * 失败情形：制表符不足两个、匹配内容为空、颜色索引不是 0 到
- * CN_HL_MAX_COLOUR 之间的整数、标志位不是 0 到 CN_HL_F_ALL 之间的整数。
+ * CN_HL_MAX_COLOUR 之间的十进制整数、标志位不是 0 到 CN_HL_F_ALL 之间的
+ * 十进制整数。颜色与标志位两个字段里的首尾空白被忽略。
  */
 bool cn_hl_parse_line(const char *line, char **pattern, int *colour,
                       int *flags, char *err, size_t err_size);
