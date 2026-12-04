@@ -3247,26 +3247,41 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
             select_history_entry(ssd, dlg, conf);
     } else if (event == EVENT_ACTION) {
         /*
-         * cn: 操作进行中再点「连接 / 文件传输」（此时两者文案都已变成
-         * 「停止」）—— 语义是请求中断，不是再来一次。
+         * cn: 操作进行中，两个按钮的含义必须分开认（2026-12-04 主人实测
+         * 指出「点文件传输再点连接，没有任何弹窗」的 bug）：
          *
-         * 必须最先拦：探测/开窗期间消息泵会把按钮点击派发进来，不拦
-         * 就会又走一遍连接流程。
+         *   正在跑的那个按钮  —— 文案已是红字「停止」，点它就是请求中断；
+         *   另一个按钮        —— 只是视觉置灰（set_button_muted 走的是
+         *                        自绘子类，并没有 EnableWindow 真禁用，
+         *                        点下去照样派发到这儿），语义是「不能
+         *                        另起一个操作」，所以不生效、并弹提示。
+         *
+         * 早先这里两个按钮一锅端地当停止处理，点另一个等于把正在跑的
+         * 活儿悄悄掐掉，既没提示也没交代替换 —— 就是那个「没有弹窗」。
          */
         if (cn_op_kind != CN_OP_NONE &&
             (ctrl == ssd->okbutton || ctrl == ssd->xferbutton)) {
-            /*
-             * cn: 两条链路各有自己的标志，按当前操作类型只置对应的那个。
-             *
-             * 不能无条件两个都置：连接侧没有 arm/disarm 这一层，若顺手
-             * 把传输标志置成 true 又没人清，下一次「文件传输」一进来
-             * 检查点就认为「已被停止」，窗口当场被判取消 —— 一个完全
-             * 不相干的残留标志把功能废掉。
-             */
-            if (cn_op_kind == CN_OP_XFER)
-                cn_xfer_stop_request();
-            else
-                cn_op_stop_requested = true;
+            dlgcontrol *active =
+                (cn_op_kind == CN_OP_CONNECT) ? ssd->okbutton : ssd->xferbutton;
+
+            if (ctrl == active) {
+                /*
+                 * cn: 两条链路各有自己的标志，按当前操作类型只置对应的
+                 * 那个。连接侧没有 arm/disarm 这一层，若顺手把传输标志
+                 * 置成 true 又没人清，下一次「文件传输」一进来检查点就
+                 * 认为「已被停止」，窗口当场被判取消 —— 一个不相干的
+                 * 残留标志把功能废掉。
+                 */
+                if (cn_op_kind == CN_OP_XFER)
+                    cn_xfer_stop_request();
+                else
+                    cn_op_stop_requested = true;
+            } else {
+                /* 另一个功能：不并行，弹提示（主人需求五的口径）。 */
+                dlg_error_msg(dlg, cn_op_kind == CN_OP_XFER
+                              ? "传输窗口正在打开中。"
+                              : "正在连接中，请稍候。");
+            }
             return;
         }
         if (ctrl == ssd->listbox) {
