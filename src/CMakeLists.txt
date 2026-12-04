@@ -64,9 +64,40 @@ add_library(agent STATIC
   sshpubk.c pageant.c aqsync.c)
 
 add_library(guiterminal STATIC
-  terminal/terminal.c terminal/bidi.c
+  terminal/terminal.c terminal/bidi.c terminal/cn-highlight.c
   ldisc.c terminal/lineedit.c config.c dialog.c
   $<TARGET_OBJECTS:logging>)
+
+# cn: 终端语法高亮的正则规则用 PCRE2（terminal/cn-highlight.c）。
+#
+# 静态链接而不是链 DLL：本项目只交付 putty.exe 一个文件，不能多带一个
+# libpcre2-8-0.dll。静态库的头文件在定义了 PCRE2_STATIC 时才把函数声明成
+# 普通外部符号，否则会按 dllimport 去找 __imp_ 前缀的导入符号，链接失败。
+#
+# 必须 PUBLIC：直接编译 terminal/cn-highlight.h 的使用者
+# （test_cn_highlight）、以及所有链接 guiterminal 的可执行文件（putty、
+# test_terminal、bidi_test……）都要看到同一个头文件路径和 PCRE2_STATIC，
+# 否则有的目标按 dllimport 调用、有的按普通符号链接，对不上。
+#
+# 只有 Windows 构建接入（开发与交付环境都是 MSYS2 mingw64）。找不到库
+# 就停下来报错，装法：pacman -S mingw-w64-x86_64-pcre2；库装在别处用
+# -DPCRE2_ROOT=<mingw64 目录> 指定。其他平台不定义 CN_HIGHLIGHT_PCRE2，
+# 此时只有关键词规则生效，正则规则在配置框里报「此版本未包含正则支持」。
+set(PCRE2_ROOT "C:/msys64/mingw64" CACHE PATH
+    "MSYS2 mingw64 root that provides PCRE2 (include/pcre2.h, lib/libpcre2-8.a)")
+if(WIN32)
+  if(NOT EXISTS "${PCRE2_ROOT}/include/pcre2.h" OR
+     NOT EXISTS "${PCRE2_ROOT}/lib/libpcre2-8.a")
+    message(FATAL_ERROR
+      "PCRE2 not found under ${PCRE2_ROOT} "
+      "(need include/pcre2.h and lib/libpcre2-8.a). Install it with: "
+      "pacman -S mingw-w64-x86_64-pcre2, or pass -DPCRE2_ROOT=<mingw64 dir>")
+  endif()
+  target_include_directories(guiterminal PUBLIC "${PCRE2_ROOT}/include")
+  target_compile_definitions(guiterminal PUBLIC
+    PCRE2_STATIC CN_HIGHLIGHT_PCRE2)
+  target_link_libraries(guiterminal PUBLIC "${PCRE2_ROOT}/lib/libpcre2-8.a")
+endif()
 
 add_library(noterminal STATIC
   stubs/no-term.c ldisc.c)
@@ -152,6 +183,14 @@ target_link_libraries(bidi_gettype guiterminal utils ${platform_libraries})
 add_executable(bidi_test
   terminal/bidi_test.c)
 target_link_libraries(bidi_test guiterminal utils ${platform_libraries})
+
+# cn: 终端语法高亮匹配器的单元测试（terminal/cn-highlight.c）
+add_executable(test_cn_highlight
+  test/test_cn_highlight.c)
+target_link_libraries(test_cn_highlight
+  guiterminal utils ${platform_libraries})
+
+add_test(NAME test_cn_highlight COMMAND test_cn_highlight)
 
 # cn: 本项目只交付 putty 本体（图形界面，含内置 SFTP 双栏）。
 #

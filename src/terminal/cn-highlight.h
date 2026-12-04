@@ -97,4 +97,43 @@ char *cn_hl_format_line(const char *pattern, int colour, int flags);
  */
 char *cn_highlight_validate(const char *rules);
 
+/*
+ * cn: 规则文本的按行编辑，给配置面板用。
+ *
+ * 行号都是物理行号（从 1 数，空行也算）。这些函数不改动传入的文本，
+ * 返回新分配的文本（调用方 sfree()）；拼回时每行后面补一个换行符。
+ * 行号越界、或者已经移到头时，返回原文的副本。
+ */
+
+/* 规则文本的物理行数（空行也算） */
+int cn_hl_rules_lines(const char *rules);
+
+/* 第 line 行的内容（不含换行符与回车）；越界返回 NULL */
+char *cn_hl_rules_get(const char *rules, int line);
+
+/* 把一条规则追加到末尾 */
+char *cn_hl_rules_add(const char *rules, const char *text);
+
+/* 用 text 替换第 line 行 */
+char *cn_hl_rules_replace(const char *rules, int line, const char *text);
+
+/* 删除第 line 行 */
+char *cn_hl_rules_remove(const char *rules, int line);
+
+/*
+ * 把第 line 行与相邻的一条规则（跳过空行）交换位置；up 为 true 时往前
+ * 换，false 时往后换。
+ */
+char *cn_hl_rules_move(const char *rules, int line, bool up);
+
+/*
+ * 从 from 出发找最近的一条非空行：forward 为 true 时找行号大于 from
+ * 的第一条，否则找行号小于 from 的最后一条。from 传 0 表示从头找。
+ * 找不到返回 0。
+ */
+int cn_hl_rules_neighbour(const char *rules, int from, bool forward);
+
+/* 能被 cn_hl_parse_line 解析的规则条数（空行与坏行不算） */
+int cn_hl_rules_count(const char *rules);
+
 #endif /* PUTTY_CN_HIGHLIGHT_H */

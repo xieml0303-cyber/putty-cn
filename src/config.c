@@ -17,6 +17,8 @@
 #include "dialog.h"
 #include "storage.h"
 #include "tree234.h"
+#include "cn-highlight.h"             /* cn: 终端语法高亮的规则解析与校验 */
+#include "windows/cn-moba-palette.h"  /* cn: 「从 MobaXterm 导入配色」 */
 #include "windows/cn-passbox-icons.h"
 #include "windows/sftpxfer.h"    /* cn: 连接前握手层探测 sftp_probe_ssh_connect */
 #include "windows/cn-loading.h"  /* cn: 连接中的小转圈与勾叉（与文件传输共用） */
@@ -4035,6 +4037,440 @@ static void colour_handler(dlgcontrol *ctrl, dlgparam *dlg,
     }
 }
 
+/*
+ * cn: 终端语法高亮的配置面板「窗口/高亮」（2026-12-05）。
+ *
+ * 规则存在 CONF_hl_rules 这一个字符串里，每行一条（格式见 conf.h 开头）。
+ * 这里不另存副本：刷新列表时从配置里重新逐行解析，增删改排序都调用
+ * cn-highlight 的按行编辑函数（cn_hl_rules_*）改这段文本再写回配置。
+ * 列表项的 id 是该行在规则文本里的物理行号；解析不了的行照样列出
+ * （颜色一栏写「无法解析」），用户能看到并删掉它。保存门禁与改动清单
+ * 靠实时比对配置对象，自动生效。
+ *
+ * 编辑区（匹配内容、颜色、五个开关）只是对话框里的临时状态，每次都
+ * 从控件读，直到用户点「添加」或「修改」才写回配置。
+ */
+struct hl_data {
+    dlgcontrol *listbox;
+    dlgcontrol *pattern, *colour;
+    dlgcontrol *flags[5];           /* 正则、区分大小写、整词、加粗、下划线 */
+    dlgcontrol *addbutton, *modbutton, *rembutton;
+    dlgcontrol *upbutton, *downbutton, *defbutton;
+};
+
+/* 五个开关对应的标志位，顺序与面板上的复选框一致 */
+static const int hl_flag_bits[5] = {
+    CN_HL_F_REGEX, CN_HL_F_CASE, CN_HL_F_WORD, CN_HL_F_BOLD, CN_HL_F_UNDER,
+};
+
+/*
+ * 颜色下拉框的 18 项。名字取自上面的 colours[] 表（与「窗口/颜色」面板
+ * 的叫法一致），name 是那张表里的序号。调色板索引 0-7 是 ANSI 的八个
+ * 普通色，8-15 是对应的粗（亮）色。
+ */
+static const struct { int colour; int name; } hl_colour_menu[] = {
+    { 256, 0 },                    /* 默认前景 */
+    { 258, 2 },                    /* 默认背景 */
+    { 0, 6 },  { 1, 8 },  { 2, 10 }, { 3, 12 },
+    { 4, 14 }, { 5, 16 }, { 6, 18 }, { 7, 20 },
+    { 8, 7 },  { 9, 9 },  { 10, 11 }, { 11, 13 },
+    { 12, 15 }, { 13, 17 }, { 14, 19 }, { 15, 21 },
+};
+
+static bool hl_blank_line(const char *s)
+{
+    for (; *s; s++)
+        if (*s != ' ' && *s != '\t' && *s != '\r' && *s != '\n')
+            return false;
+    return true;
+}
+
+/* 调色板索引的显示名；下拉框的 18 项之外显示「第 N 号」，调用方 sfree */
+static char *hl_colour_name(int colour)
+{
+    size_t i;
+
+    for (i = 0; i < lenof(hl_colour_menu); i++)
+        if (hl_colour_menu[i].colour == colour)
+            return dupstr(colours[hl_colour_menu[i].name]);
+    return dupprintf("第 %d 号", colour);
+}
+
+/* 列表里「类型」一栏的文字，调用方 sfree */
+static char *hl_type_text(int flags)
+{
+    return dupprintf("%s%s%s%s%s",
+                     (flags & CN_HL_F_REGEX) ? "正则" : "关键词",
+                     (flags & CN_HL_F_CASE) ? "，区分大小写" : "",
+                     (flags & CN_HL_F_WORD) ? "，整词" : "",
+                     (flags & CN_HL_F_BOLD) ? "，加粗" : "",
+                     (flags & CN_HL_F_UNDER) ? "，下划线" : "");
+}
+
+/*
+ * 列表里显示用的匹配内容：超过 48 字节的截短并加省略号，不切在多字节
+ * 字符的中间。只影响显示，「修改」时取的是配置里的完整内容。
+ */
+static char *hl_shorten(const char *s)
+{
+    size_t n = strlen(s), cut = 48;
+
+    if (n <= cut)
+        return dupstr(s);
+    while (cut > 0 && (((unsigned char)s[cut]) & 0xC0) == 0x80)
+        cut--;
+    return dupprintf("%.*s…", (int)cut, s);
+}
+
+/* 把一条规则（匹配内容、颜色、标志位）填进编辑区 */
+static void hl_fill_editor(struct hl_data *hd, dlgparam *dlg,
+                           const char *pattern, int colour, int flags)
+{
+    int i, index = -1;
+
+    dlg_update_start(hd->colour, dlg);
+    dlg_listbox_clear(hd->colour, dlg);
+    for (i = 0; i < (int)lenof(hl_colour_menu); i++) {
+        dlg_listbox_addwithid(hd->colour, dlg,
+                              colours[hl_colour_menu[i].name],
+                              hl_colour_menu[i].colour);
+        if (hl_colour_menu[i].colour == colour)
+            index = i;
+    }
+    if (index < 0) {
+        /*
+         * 下拉框的 18 项之外的颜色（扩展色等）：临时追加一项并选上
+         * 它，保证这条规则的颜色不会被悄悄换成别的。
+         */
+        char *name = hl_colour_name(colour);
+
+        dlg_listbox_addwithid(hd->colour, dlg, name, colour);
+        sfree(name);
+        index = i;
+    }
+    dlg_listbox_select(hd->colour, dlg, index);
+    dlg_update_done(hd->colour, dlg);
+    dlg_editbox_set(hd->pattern, dlg, pattern);
+    for (i = 0; i < 5; i++)
+        dlg_checkbox_set(hd->flags[i], dlg, (flags & hl_flag_bits[i]) != 0);
+}
+
+/* 把规则文本里第 line 行填进编辑区；解析不了的行把原文放进匹配内容 */
+static void hl_load_line(struct hl_data *hd, dlgparam *dlg,
+                         const char *rules, int line)
+{
+    char *text = cn_hl_rules_get(rules, line);
+    char *pattern;
+    int colour, flags;
+
+    if (!text)
+        return;
+    if (cn_hl_parse_line(text, &pattern, &colour, &flags, NULL, 0)) {
+        hl_fill_editor(hd, dlg, pattern, colour, flags);
+        sfree(pattern);
+    } else {
+        hl_fill_editor(hd, dlg, text, 1, CN_HL_F_WORD);
+    }
+    sfree(text);
+}
+
+/*
+ * 重建规则列表。select_line 大于 0 时选中该物理行号对应的项，并把
+ * 这一条填进编辑区；否则不选中任何项，编辑区回到「新增一条」的状态
+ * （颜色取 ANSI 红、整词匹配）。程序设置选中项不会触发选择变化
+ * 事件，所以填编辑区要在这里自己做。
+ */
+static void hl_fill_list(struct hl_data *hd, dlgparam *dlg, Conf *conf,
+                         int select_line)
+{
+    const char *rules = conf_get_str(conf, CONF_hl_rules);
+    int n = cn_hl_rules_lines(rules);
+    int line, added = 0, index = -1;
+
+    dlg_update_start(hd->listbox, dlg);
+    dlg_listbox_clear(hd->listbox, dlg);
+    for (line = 1; line <= n; line++) {
+        char *text = cn_hl_rules_get(rules, line);
+        char *pattern, *name, *type, *shown, *disp;
+        int colour, flags;
+
+        if (!text)
+            continue;
+        if (hl_blank_line(text)) {
+            sfree(text);
+            continue;
+        }
+        if (cn_hl_parse_line(text, &pattern, &colour, &flags,
+                             NULL, 0)) {
+            name = hl_colour_name(colour);
+            type = hl_type_text(flags);
+            shown = hl_shorten(pattern);
+            sfree(pattern);
+        } else {
+            name = dupstr("无法解析");
+            type = dupstr("");
+            shown = hl_shorten(text);
+        }
+        disp = dupprintf("%s\t%s\t%s", shown, name, type);
+        sfree(shown);
+        sfree(name);
+        sfree(type);
+        sfree(text);
+        dlg_listbox_addwithid(hd->listbox, dlg, disp, line);
+        sfree(disp);
+        if (line == select_line)
+            index = added;
+        added++;
+    }
+    dlg_update_done(hd->listbox, dlg);
+    if (index >= 0) {
+        dlg_listbox_select(hd->listbox, dlg, index);
+        hl_load_line(hd, dlg, conf_get_str(conf, CONF_hl_rules),
+                     select_line);
+    } else {
+        hl_fill_editor(hd, dlg, "", 1, CN_HL_F_WORD);
+    }
+}
+
+/* 当前选中的物理行号（从 1 数）；没有选中项时返回 0 */
+static int hl_selected_line(struct hl_data *hd, dlgparam *dlg)
+{
+    int i = dlg_listbox_index(hd->listbox, dlg);
+
+    return i >= 0 ? dlg_listbox_getid(hd->listbox, dlg, i) : 0;
+}
+
+/* 读编辑区，返回格式化好的一条规则（调用方 sfree） */
+static char *hl_read_editor(struct hl_data *hd, dlgparam *dlg)
+{
+    char *pattern = dlg_editbox_get(hd->pattern, dlg), *line;
+    int i = dlg_listbox_index(hd->colour, dlg);
+    int colour = i >= 0 ? dlg_listbox_getid(hd->colour, dlg, i) : 1;
+    int flags = 0;
+
+    for (i = 0; i < 5; i++)
+        if (dlg_checkbox_get(hd->flags[i], dlg))
+            flags |= hl_flag_bits[i];
+    line = cn_hl_format_line(pattern, colour, flags);
+    sfree(pattern);
+    return line;
+}
+
+/* 写回规则文本。写完之后原来从配置里取的指针就不能再用了 */
+static void hl_set_rules(Conf *conf, const char *rules)
+{
+    conf_set_str(conf, CONF_hl_rules, rules);
+}
+
+/*
+ * cn_highlight_validate 对单行文本给出的说明以「第 1 行：」开头。面板里
+ * 校验的就是用户正在编辑的这一条，行号没有意义，去掉再显示。
+ */
+static const char *hl_strip_lineno(const char *msg)
+{
+    static const char prefix[] = "第 1 行：";
+    size_t n = sizeof(prefix) - 1;
+
+    return !strncmp(msg, prefix, n) ? msg + n : msg;
+}
+
+static void hl_handler(dlgcontrol *ctrl, dlgparam *dlg,
+                       void *data, int event)
+{
+    Conf *conf = (Conf *)data;
+    struct hl_data *hd = (struct hl_data *)ctrl->context.p;
+    const char *rules = conf_get_str(conf, CONF_hl_rules);
+    char buf[160];
+
+    if (event == EVENT_REFRESH) {
+        if (ctrl == hd->listbox)
+            hl_fill_list(hd, dlg, conf, 0);
+        return;
+    }
+
+    if (event == EVENT_SELCHANGE && ctrl == hd->listbox) {
+        int line = hl_selected_line(hd, dlg);
+
+        if (line > 0)
+            hl_load_line(hd, dlg, rules, line);
+        return;
+    }
+
+    if (event != EVENT_ACTION)
+        return;
+
+    if (ctrl == hd->defbutton) {
+        if (strcmp(rules, CN_HL_DEFAULT_RULES) != 0 &&
+            dlg_confirm_changes(dlg, "恢复默认高亮规则",
+                                "确定要放弃当前的全部规则，"
+                                "恢复为内置的默认规则吗？")) {
+            hl_set_rules(conf, CN_HL_DEFAULT_RULES);
+            hl_fill_list(hd, dlg, conf, 0);
+        }
+        return;
+    }
+
+    if (ctrl == hd->addbutton) {
+        char *text = hl_read_editor(hd, dlg);
+        char *err = cn_highlight_validate(text);
+        char *out;
+
+        if (err) {
+            dlg_error_msg(dlg, hl_strip_lineno(err));
+            sfree(err);
+        } else if (cn_hl_rules_count(rules) >= CN_HL_MAX_RULES) {
+            snprintf(buf, sizeof(buf),
+                     "规则不能超过 %d 条，请先删除一些规则。",
+                     CN_HL_MAX_RULES);
+            dlg_error_msg(dlg, buf);
+        } else {
+            out = cn_hl_rules_add(rules, text);
+            hl_set_rules(conf, out);
+            /* 新加的那条在最后，选上它 */
+            hl_fill_list(hd, dlg, conf,
+                         cn_hl_rules_neighbour(out, 0, false));
+            sfree(out);
+        }
+        sfree(text);
+        return;
+    }
+
+    if (ctrl == hd->modbutton) {
+        int line = hl_selected_line(hd, dlg);
+        char *text, *err, *out;
+
+        if (line <= 0) {
+            dlg_beep(dlg);
+            return;
+        }
+        text = hl_read_editor(hd, dlg);
+        err = cn_highlight_validate(text);
+        if (err) {
+            dlg_error_msg(dlg, hl_strip_lineno(err));
+            sfree(err);
+            sfree(text);
+            return;
+        }
+        out = cn_hl_rules_replace(rules, line, text);
+        hl_set_rules(conf, out);
+        sfree(out);
+        sfree(text);
+        hl_fill_list(hd, dlg, conf, line);
+        return;
+    }
+
+    if (ctrl == hd->rembutton) {
+        int line = hl_selected_line(hd, dlg), select;
+        char *out;
+
+        if (line <= 0) {
+            dlg_beep(dlg);
+            return;
+        }
+        out = cn_hl_rules_remove(rules, line);
+        hl_set_rules(conf, out);
+        /*
+         * 删除后接着选中原位置的下一项；它后面没有别的规则时往前
+         * 找，都没有就不选。
+         */
+        select = cn_hl_rules_neighbour(out, line - 1, true);
+        if (!select)
+            select = cn_hl_rules_neighbour(out, line, false);
+        sfree(out);
+        hl_fill_list(hd, dlg, conf, select);
+        return;
+    }
+
+    if (ctrl == hd->upbutton || ctrl == hd->downbutton) {
+        int line = hl_selected_line(hd, dlg);
+        bool up = (ctrl == hd->upbutton);
+        int other;
+        char *out;
+
+        if (line <= 0) {
+            dlg_beep(dlg);
+            return;
+        }
+        other = cn_hl_rules_neighbour(rules, line, !up);
+        if (!other)
+            return;                       /* 已经到头 */
+        out = cn_hl_rules_move(rules, line, up);
+        hl_set_rules(conf, out);
+        sfree(out);
+        /* 换位之后这条规则就在对方原来的位置上 */
+        hl_fill_list(hd, dlg, conf, other);
+    }
+}
+
+/*
+ * cn: 「窗口/颜色」面板的「从 MobaXterm 导入」按钮。找到 MobaXterm 的
+ * 配置文件后把它的配色读进来，经用户确认再写入 22 项调色板；对方文件
+ * 里没有定义的项保持当前值。读取只认 [Colors] 段的颜色行，会话、
+ * 密码等其他内容不会被读出来。
+ */
+static void moba_import_handler(dlgcontrol *ctrl, dlgparam *dlg,
+                                void *data, int event)
+{
+    Conf *conf = (Conf *)data;
+    struct colour_data *cd = (struct colour_data *)ctrl->context.p;
+    cn_moba_palette pal;
+    char *path, *msg;
+    int i, c, sel;
+
+    if (event != EVENT_ACTION)
+        return;
+
+    path = cn_moba_palette_locate();
+    if (!path) {
+        dlg_error_msg(dlg,
+                      "没有找到 MobaXterm 的配置文件。\n\n"
+                      "会在以下两个位置查找：\n"
+                      "%APPDATA%\\MobaXterm\\MobaXterm.ini\n"
+                      "%USERPROFILE%\\Documents\\MobaXterm\\MobaXterm.ini");
+        return;
+    }
+    for (i = 0; i < CONF_NCOLOURS; i++)
+        for (c = 0; c < 3; c++)
+            pal.rgb[i][c] =
+                (unsigned char)conf_get_int_int(conf, CONF_colours, i*3+c);
+    pal.found = 0;
+    if (!cn_moba_palette_load(path, &pal)) {
+        sfree(path);
+        dlg_error_msg(dlg, "在 MobaXterm 的配置文件里没有找到配色。");
+        return;
+    }
+    sfree(path);
+
+    msg = dupprintf(
+        "从 MobaXterm 的配置里读到了 %d 项颜色，导入后会替换本页"
+        "的全部配色。\n\n"
+        "有 3 项在 MobaXterm 里没有单独定义，会取近似值：粗体前景取"
+        "它的亮白，粗体背景取它的亮黑，光标上的文字取它的背景色。"
+        "\n\n确定导入吗？",
+        pal.found);
+    if (dlg_confirm_changes(dlg, "从 MobaXterm 导入配色", msg)) {
+        cn_moba_palette_apply(&pal, conf);
+        /*
+         * 列表里还是那 22 个名字，不用重建；把选中项的 RGB 换成新值。
+         * 原先没有选中项时选中第一项，让导入的结果立刻看得见。
+         */
+        sel = dlg_listbox_index(cd->listbox, dlg);
+        if (sel < 0) {
+            sel = 0;
+            dlg_listbox_select(cd->listbox, dlg, 0);
+        }
+        for (c = 0; c < 3; c++) {
+            char buf[16];
+
+            sprintf(buf, "%d", conf_get_int_int(conf, CONF_colours,
+                                                sel*3+c));
+            dlg_editbox_set(c == 0 ? cd->redit :
+                            c == 1 ? cd->gedit : cd->bedit, dlg, buf);
+        }
+    }
+    sfree(msg);
+}
+
 struct ttymodes_data {
     dlgcontrol *valradio, *valbox, *setbutton, *listbox;
 };
@@ -5514,6 +5950,92 @@ void setup_config_box(struct controlbox *b, bool midsession,
     cd->button = ctrl_pushbutton(s, "修改(M)", 'm', HELPCTX(colours_config),
                                  colour_handler, P(cd));
     cd->button->column = 1;
+    c = ctrl_pushbutton(s, "从 MobaXterm 导入(O)", 'o',
+                        HELPCTX(colours_config), moba_import_handler,
+                        P(cd));
+    c->column = 1;
+    ctrl_columns(s, 1, 100);
+
+    /*
+     * cn: The Window/Highlight panel（终端语法高亮，2026-12-05）。
+     *
+     * 两个启用开关与规则的增删改排序。匹配与绘制在
+     * terminal/cn-highlight.c 与 terminal.c，按行编辑在
+     * cn_hl_rules_*，导入配色在 windows/cn-moba-palette.c。
+     *
+     * 不包在 midsession 判断里：会话进行中改规则由 term_reconfig 接住，
+     * 规则变了就重建匹配器并整屏重画。
+     */
+    ctrl_settitle(b, "窗口/高亮", "语法高亮设置");
+
+    s = ctrl_getset(b, "窗口/高亮", "general", "语法高亮的通用选项");
+    ctrl_checkbox(s, "启用语法高亮(H)", 'h',
+                  HELPCTX(no_help), conf_checkbox_handler,
+                  I(CONF_hl_enable));
+    ctrl_checkbox(s, "在全屏程序（备用屏幕）中也启用(F)", 'f',
+                  HELPCTX(no_help), conf_checkbox_handler,
+                  I(CONF_hl_alt_screen));
+    ctrl_text(s, "规则每行一条，从上到下依次匹配，先命中的优先。关键词默认"
+              "整词匹配，命中内容的前后不能是英文字母、数字或下划线；"
+              "正则按 PCRE2 语法书写，默认不区分大小写。",
+              HELPCTX(no_help));
+
+    s = ctrl_getset(b, "窗口/高亮", "rules", "高亮规则");
+    struct hl_data *hd = (struct hl_data *)ctrl_alloc(b, sizeof(*hd));
+    hd->listbox = ctrl_listbox(s, "规则(L)：", 'l',
+                               HELPCTX(no_help), hl_handler, P(hd));
+    hd->listbox->listbox.height = 5;
+    hd->listbox->listbox.ncols = 3;
+    hd->listbox->listbox.percentages = snewn(3, int);
+    hd->listbox->listbox.percentages[0] = 45;
+    hd->listbox->listbox.percentages[1] = 22;
+    hd->listbox->listbox.percentages[2] = 33;
+    hd->listbox->listbox.hscroll = false;
+
+    /*
+     * 两个输入框各占整行，标签与输入框同行（标签占 55% 的宽度，
+     * 最长的「匹配内容(P)：」也放得下）。
+     */
+    hd->pattern = ctrl_editbox(s, "匹配内容(P)：", 'p', 45,
+                               HELPCTX(no_help), hl_handler,
+                               P(hd), P(NULL));
+    hd->colour = ctrl_droplist(s, "颜色(C)：", 'c', 45,
+                               HELPCTX(no_help), hl_handler, P(hd));
+    ctrl_columns(s, 3, 34, 33, 33);
+    {
+        /* 五个开关；顺序与 hl_flag_bits 一致 */
+        static const char *const labels[5] = {
+            "正则(X)", "区分大小写(K)", "整词匹配(W)", "加粗(B)",
+            "下划线(U)",
+        };
+        static const char keys[5] = { 'x', 'k', 'w', 'b', 'u' };
+        int i;
+
+        for (i = 0; i < 5; i++) {
+            hd->flags[i] = ctrl_checkbox(s, labels[i], keys[i],
+                                         HELPCTX(no_help), hl_handler,
+                                         P(hd));
+            hd->flags[i]->column = i % 3;
+        }
+    }
+    hd->addbutton = ctrl_pushbutton(s, "添加(A)", 'a',
+                                    HELPCTX(no_help), hl_handler, P(hd));
+    hd->addbutton->column = 0;
+    hd->modbutton = ctrl_pushbutton(s, "修改(M)", 'm',
+                                    HELPCTX(no_help), hl_handler, P(hd));
+    hd->modbutton->column = 1;
+    hd->rembutton = ctrl_pushbutton(s, "删除(R)", 'r',
+                                    HELPCTX(no_help), hl_handler, P(hd));
+    hd->rembutton->column = 2;
+    hd->upbutton = ctrl_pushbutton(s, "上移", NO_SHORTCUT,
+                                   HELPCTX(no_help), hl_handler, P(hd));
+    hd->upbutton->column = 0;
+    hd->downbutton = ctrl_pushbutton(s, "下移", NO_SHORTCUT,
+                                     HELPCTX(no_help), hl_handler, P(hd));
+    hd->downbutton->column = 1;
+    hd->defbutton = ctrl_pushbutton(s, "恢复默认(T)", 't',
+                                    HELPCTX(no_help), hl_handler, P(hd));
+    hd->defbutton->column = 2;
     ctrl_columns(s, 1, 100);
 
     /*

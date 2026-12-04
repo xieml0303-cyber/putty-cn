@@ -1768,6 +1768,7 @@ void term_reconfig(Terminal *term, Conf *conf)
      */
     bool reset_wrap, reset_decom, reset_bce, reset_tblink, reset_charclass;
     bool palette_changed = false;
+    bool hl_rules_changed, hl_flags_changed;   /* cn: 语法高亮 */
     int i;
 
     reset_wrap = (conf_get_bool(term->conf, CONF_wrap_mode) !=
@@ -1839,8 +1840,29 @@ void term_reconfig(Terminal *term, Conf *conf)
         }
     }
 
+    hl_rules_changed = strcmp(conf_get_str(term->conf, CONF_hl_rules),
+                              conf_get_str(conf, CONF_hl_rules)) != 0;
+    hl_flags_changed =
+        conf_get_bool(term->conf, CONF_hl_enable) !=
+        conf_get_bool(conf, CONF_hl_enable) ||
+        conf_get_bool(term->conf, CONF_hl_alt_screen) !=
+        conf_get_bool(conf, CONF_hl_alt_screen);
     conf_free(term->conf);
     term->conf = conf_copy(conf);
+
+    /*
+     * cn: 语法高亮。规则变了就重建匹配器并让行缓存作废；规则或两个
+     * 启用开关有任何变化都把整屏标脏。最后一个参数传 false：走正常的
+     * 重画调度，不在这里直接画。
+     */
+    if (hl_rules_changed) {
+        cn_highlight_free(term->hl);
+        term->hl = cn_highlight_create(
+            conf_get_str(term->conf, CONF_hl_rules));
+        term->hl_version++;
+    }
+    if (hl_rules_changed || hl_flags_changed)
+        term_paint(term, 0, 0, term->cols - 1, term->rows - 1, false);
 
     if (reset_wrap) {
         term->alt_wrap = term->wrap = conf_get_bool(term->conf, CONF_wrap_mode);
@@ -2109,6 +2131,158 @@ void term_palette_override(Terminal *term, unsigned osc4_index, rgb rgb)
 /*
  * Initialise the terminal.
  */
+/*
+ * cn: 语法高亮在绘制路径上的行缓存（2026-12-05）。
+ *
+ * 每个屏幕行记一份：这一行字符的内容哈希、算出这份结果时的规则版本号、
+ * 以及每格命中的规则序号（0 表示未命中）。哈希与版本号都没变时直接
+ * 复用，不再跑匹配。do_paint 最多每秒约 50 次，静止屏幕也会因为光标
+ * 闪烁被重画，没有缓存的话空闲时一直在做全屏匹配。
+ *
+ * 缓存只看字符内容，不看光标、选区这些显示状态，所以光标闪烁和拖动
+ * 选区都不会让它失效。规则变更时 term_reconfig 递增 hl_version，
+ * 整个缓存随之作废。
+ */
+struct hl_row_cache {
+    unsigned long long hash;
+    unsigned long version;
+    unsigned char *hit;                  /* 每格一个规则序号，按需分配 */
+    int cols;                           /* hit 的长度；与当前列数不符时重分配 */
+};
+
+/* FNV-1a，64 位 */
+#define CN_HL_HASH_INIT 1469598103934665603ULL
+static inline unsigned long long cn_hl_hash_step(unsigned long long h,
+                                                  unsigned long v)
+{
+    return (h ^ v) * 1099511628211ULL;
+}
+
+/* 释放行缓存的全部内容，并把 term 里的指针与行数清零 */
+static void cn_hl_free_cache(Terminal *term)
+{
+    int i;
+
+    if (term->hl_cache) {
+        for (i = 0; i < term->hl_cache_rows; i++)
+            sfree(term->hl_cache[i].hit);
+        sfree(term->hl_cache);
+    }
+    term->hl_cache = NULL;
+    term->hl_cache_rows = 0;
+}
+
+/*
+ * 把一个字符编码成 UTF-8，返回写入的字节数（out 至少 4 字节）。任何
+ * 输入都要编出合法的 UTF-8：正则规则遇到非法序列会放弃整行。
+ *
+ * 带字符集标记的字符（直接字体、UK 字符集等）的值落在 0xD800 到
+ * 0xDFFF，不是合法码点，按原值编码会得到代理码点的 UTF-8；这里取低
+ * 8 位当作 Latin-1 码点。超出 Unicode 范围的值换成 U+FFFD。
+ */
+static int cn_hl_utf8(unsigned char *out, unsigned long c)
+{
+    if (c >= 0xD800 && c <= 0xDFFF)
+        c &= 0xFF;
+    else if (c > 0x10FFFF)
+        c = 0xFFFD;
+    if (c < 0x80) {
+        out[0] = (unsigned char)c;
+        return 1;
+    } else if (c < 0x800) {
+        out[0] = (unsigned char)(0xC0 | (c >> 6));
+        out[1] = (unsigned char)(0x80 | (c & 0x3F));
+        return 2;
+    } else if (c < 0x10000) {
+        out[0] = (unsigned char)(0xE0 | (c >> 12));
+        out[1] = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+        out[2] = (unsigned char)(0x80 | (c & 0x3F));
+        return 3;
+    } else {
+        out[0] = (unsigned char)(0xF0 | (c >> 18));
+        out[1] = (unsigned char)(0x80 | ((c >> 12) & 0x3F));
+        out[2] = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+        out[3] = (unsigned char)(0x80 | (c & 0x3F));
+        return 4;
+    }
+}
+
+/*
+ * 为第 i 行算出（或从缓存取出）每格命中的规则序号，并在 hl_on 时把
+ * 颜色写进显示副本 newline[]。
+ *
+ * 行文本按显示顺序取自 newline[].chr。宽字符的右半格（UCSWIDE）不占
+ * 字节，命中后沿用左半格的结果。text / col / hit_buf 是调用方准备的
+ * 工作缓冲，各不小于 cols*4（每格最多编成 4 个 UTF-8 字节）。
+ */
+static void cn_hl_paint_row(Terminal *term, int i, unsigned long long hash,
+                            const cn_highlight *hl, bool hl_on,
+                            termchar *newline, int preedit_start,
+                            int preedit_end, unsigned char *text, int *col,
+                            unsigned char *hit_buf)
+{
+    struct hl_row_cache *rc = &term->hl_cache[i];
+    int cols = term->cols, j, k, nbytes = 0;
+
+    if (rc->cols != cols) {
+        sfree(rc->hit);
+        rc->hit = NULL;
+        rc->cols = cols;
+        rc->version = 0;                /* 强制重新匹配 */
+    }
+
+    if (rc->version != term->hl_version || rc->hash != hash) {
+        if (!rc->hit)
+            rc->hit = snewn(cols, unsigned char);
+        for (j = 0; j < cols; j++) {
+            int nb;
+
+            if (newline[j].chr == UCSWIDE) {
+                rc->hit[j] = 0;
+                continue;
+            }
+            nb = cn_hl_utf8(text + nbytes, newline[j].chr);
+            for (k = 0; k < nb; k++)
+                col[nbytes + k] = j;
+            nbytes += nb;
+        }
+        cn_highlight_match(hl, text, nbytes, hit_buf);
+        for (j = 0; j < cols; j++)
+            rc->hit[j] = 0;
+        /* 一个格子的几个字节若分属不同规则的命中区间，取先出现的那个 */
+        for (k = 0; k < nbytes; k++)
+            if (hit_buf[k] && !rc->hit[col[k]])
+                rc->hit[col[k]] = hit_buf[k];
+        for (j = 1; j < cols; j++)
+            if (newline[j].chr == UCSWIDE)
+                rc->hit[j] = rc->hit[j-1];
+        rc->hash = hash;
+        rc->version = term->hl_version;
+    }
+
+    if (!hl_on)
+        return;
+
+    for (j = 0; j < cols; j++) {
+        int r = rc->hit[j], colour, flags;
+        unsigned long a;
+
+        if (!r || (j >= preedit_start && j < preedit_end))
+            continue;
+        colour = cn_highlight_colour(hl, r);
+        flags = cn_highlight_flags(hl, r);
+        if (colour < 0)
+            continue;
+        a = newline[j].attr;
+        a = (a & ~ATTR_FGMASK) | ((unsigned long)colour << ATTR_FGSHIFT);
+        if (flags & CN_HL_F_BOLD)
+            a |= ATTR_BOLD;
+        if (flags & CN_HL_F_UNDER)
+            a |= ATTR_UNDER;
+        newline[j].attr = a;
+    }
+}
+
 Terminal *term_init(Conf *myconf, struct unicode_data *ucsdata, TermWin *win)
 {
     Terminal *term;
@@ -2164,6 +2338,11 @@ Terminal *term_init(Conf *myconf, struct unicode_data *ucsdata, TermWin *win)
 
     palette_reset(term, false);
 
+    /* cn: 语法高亮。按会话配置里的规则建立匹配器；行缓存在 do_paint
+     * 里按屏幕大小按需分配。 */
+    term->hl = cn_highlight_create(conf_get_str(term->conf, CONF_hl_rules));
+    term->hl_version = 1;
+
     return term;
 }
 
@@ -2216,6 +2395,10 @@ void term_free(Terminal *term)
 
     expire_timer_context(term);
     delete_callbacks_for_context(term);
+
+    /* cn: 语法高亮的规则集与行缓存 */
+    cn_highlight_free(term->hl);
+    cn_hl_free_cache(term);
 
     conf_free(term->conf);
 
@@ -6530,11 +6713,40 @@ static void do_paint(Terminal *term)
     wchar_t *ch;
     size_t chlen;
     termchar *newline;
+    /* cn: 语法高亮的工作缓冲与开关，见 cn_hl_paint_row */
+    cn_highlight *hl;
+    bool hl_match = false, hl_on = false;
+    unsigned char *hl_text = NULL, *hl_hit = NULL;
+    int *hl_col = NULL;
 
     chlen = 1024;
     ch = snewn(chlen, wchar_t);
 
     newline = snewn(term->cols, termchar);
+
+    /*
+     * cn: 有规则才做匹配。缓存按屏幕行数分配，行数变了就整体重来
+     * （每行的命中数组在 cn_hl_paint_row 里按列数重分配）。
+     * 启用开关与备用屏幕开关每次重画读一次配置。它们只决定「要不要
+     * 把颜色写进显示副本」，不影响缓存，所以关掉再打开不用重新匹配。
+     */
+    hl = term->hl;
+    if (hl && cn_highlight_count(hl) > 0) {
+        hl_match = true;
+        if (!term->hl_cache || term->hl_cache_rows != term->rows) {
+            cn_hl_free_cache(term);
+            term->hl_cache = snewn(term->rows, struct hl_row_cache);
+            memset(term->hl_cache, 0,
+                   term->rows * sizeof(struct hl_row_cache));
+            term->hl_cache_rows = term->rows;
+        }
+        hl_text = snewn(term->cols * 4, unsigned char);
+        hl_col = snewn(term->cols * 4, int);
+        hl_hit = snewn(term->cols * 4, unsigned char);
+        hl_on = conf_get_bool(term->conf, CONF_hl_enable) &&
+            (!term->alt_which ||
+             conf_get_bool(term->conf, CONF_hl_alt_screen));
+    }
 
     rv = (!term->rvideo ^ !term->in_vbell ? ATTR_REVERSE : 0);
 
@@ -6601,6 +6813,7 @@ static void do_paint(Terminal *term)
         int *backward;
         truecolour tc;
         int preedit_start = 0, preedit_end = 0;
+        unsigned long long hl_hash = CN_HL_HASH_INIT;   /* cn: 本行内容哈希 */
 
         scrpos.y = i + term->disptop;
         ldata = lineptr(scrpos.y);
@@ -6719,6 +6932,12 @@ static void do_paint(Terminal *term)
             if (i == our_curs_y && j == our_curs_x)
                 tattr |= cursor;
 
+            /* cn: 高亮的行缓存以字符内容为键，取的是经字符集转换之后的
+             * 显示字符，和交给匹配器的文本严格一致。预编辑区间取的是
+             * 预编辑文本的字符，同样计入。 */
+            if (hl_match)
+                hl_hash = cn_hl_hash_step(hl_hash, tchar);
+
             /* FULL-TERMCHAR */
             newline[j].attr = tattr;
             newline[j].chr = tchar;
@@ -6726,6 +6945,16 @@ static void do_paint(Terminal *term)
             /* Combining characters are still read from lchars */
             newline[j].cc_next = 0;
         }
+
+        /*
+         * cn: 语法高亮。放在「算出显示副本」之后、「与上次画的比对」
+         * 之前：命中的格子在这里改掉前景色，后面的比对与重画不需要
+         * 知道高亮的存在，规则或文本一变自然会重画。
+         */
+        if (hl_match)
+            cn_hl_paint_row(term, i, hl_hash, hl, hl_on, newline,
+                            preedit_start, preedit_end,
+                            hl_text, hl_col, hl_hit);
 
         /*
          * Now loop over the line again, noting where things have
@@ -6991,6 +7220,9 @@ static void do_paint(Terminal *term)
         unlineptr(ldata);
     }
 
+    sfree(hl_text);
+    sfree(hl_col);
+    sfree(hl_hit);
     sfree(newline);
     sfree(ch);
 }
