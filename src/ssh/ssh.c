@@ -1329,7 +1329,7 @@ const BackendVtable sshconn_backend = {
     .close_warn_text = ssh_close_warn_text,
     .id = "ssh-connection",
     .displayname_tc = "裸 ssh 连接",
-    .displayname_lc = "①裸 SSH 连接；②〔保留原文〕bare ssh-connection",
+    .displayname_lc = "裸 ssh 连接",
     .protocol = PROT_SSHCONN,
     .flags = BACKEND_SUPPORTS_NC_HOST | BACKEND_NOTIFIES_SESSION_START,
 };

@@ -740,8 +740,7 @@ static void proxy_http_process_queue(ProxyNegotiator *pn)
              * proceed from here if we have a way to ask the user
              * questions. */
             if (!pn->itr) {
-                pn->error = dupprintf("HTTP 代理要求的认证方式"
-                                      "①本客户端无法提供；②本程序不支持");
+                pn->error = dupprintf("HTTP 代理要求的认证方式本程序不支持");
                 crStopV;
             }
 

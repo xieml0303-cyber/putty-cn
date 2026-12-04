@@ -63,7 +63,7 @@ static const struct {
     { "Mac Thai", CS_MAC_THAI, 1 },
     { "Mac 中欧字符集", CS_MAC_CENTEURO, 1 },
     { "Mac 符号字符集", CS_MAC_SYMBOL, 1 },
-    { "①Mac Dingbats 符号集；②Mac 装饰符号集", CS_MAC_DINGBATS, 1 },
+    { "Mac 装饰符号集", CS_MAC_DINGBATS, 1 },
     { "Mac Roman (old)", CS_MAC_ROMAN_OLD, 0 },
     { "Mac Croatian (old)", CS_MAC_CROATIAN_OLD, 0 },
     { "Mac Iceland (old)", CS_MAC_ICELAND_OLD, 0 },

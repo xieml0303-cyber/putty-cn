@@ -888,7 +888,7 @@ void ssh2kex_coroutine(struct ssh2_transport_state *s, bool *aborted)
                     ppl_logevent("Server also has %s host key%s, but we "
                                  "don't know %s", list,
                                  nkeys > 1 ? "s" : "",
-                                 nkeys > 1 ? "其中任何一个" : "①它；②该密钥");
+                                 nkeys > 1 ? "其中任何一个" : "该密钥");
                     sfree(list);
                 }
             }
@@ -998,8 +998,7 @@ void ssh2kex_coroutine(struct ssh2_transport_state *s, bool *aborted)
                      * explain why we chose to continue with the
                      * connection anyway!
                      */
-                    ppl_logevent("①仍接受已认证的主机密钥，依据：；②（依据缓存）仍接受已认证的主机密钥"
-                                 "on cache");
+                    ppl_logevent("（依据缓存）仍接受已认证的主机密钥");
                 }
             }
 

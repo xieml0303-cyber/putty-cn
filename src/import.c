@@ -429,7 +429,7 @@ static struct openssh_pem_key *load_openssh_pem_key(BinarySource *src,
                 for (i = 0; i < ivlen; i++) {
                     unsigned j;
                     if (1 != sscanf(p, "%2x", &j)) {
-                        errmsg = "①DEK-Info 中的 IV 数据少于预期；②DEK-Info 中的初始化向量（IV）数据不足";
+                        errmsg = "DEK-Info 中的初始化向量（IV）数据不足";
                         goto error;
                     }
                     key->iv[i] = j;
@@ -1228,7 +1228,7 @@ static struct openssh_new_key *load_openssh_new_key(BinarySource *filesrc,
     switch (key->kdf) {
       case ON_K_NONE:
         if (str.len != 0) {
-            errmsg = "①'none' KDF 的选项字符串应为空；②使用 'none' KDF 时，选项字符串应为空";
+            errmsg = "使用 'none' KDF 时，选项字符串应为空";
             goto error;
         }
         break;
@@ -1262,7 +1262,7 @@ static struct openssh_new_key *load_openssh_new_key(BinarySource *filesrc,
     key->nkeys = toint(get_uint32(src));
     if (key->nkeys != 1) {
         errmsg = get_err(src) ? "未找到密钥数量" :
-            "①不支持新版格式 OpenSSH 密钥文件中包含多把密钥；②新版格式 OpenSSH 密钥文件含多把密钥，暂不支持";
+            "新版格式 OpenSSH 密钥文件含多把密钥，暂不支持";
         goto error;
     }
     key->key_wanted = 0;
@@ -2088,7 +2088,7 @@ static ssh2_userkey *sshcom_read(
     BinarySource_BARE_INIT_PL(src, ciphertext);
     str = get_string(src);
     if (get_err(src)) {
-        errmsg = "①包含该数据的字符串格式有误；②外层容器字符串格式错误";
+        errmsg = "外层容器字符串格式错误";
         goto error;
     }
     BinarySource_BARE_INIT_PL(src, str);

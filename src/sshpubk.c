@@ -1603,12 +1603,12 @@ char *ppk_params_bad(const ppk_save_parameters *params, bool encrypted,
 {
     if (params->fmt_version < 2)
         return dupprintf(
-            "PPK 格式版本 %u 低于"
-            "①本程序支持的最新版本（3）；②本程序支持的最高版本（3）", params->fmt_version);
+            "PPK 格式版本 %u 低于本程序支持的最低版本（2）",
+            params->fmt_version);
     if (params->fmt_version > 3)
         return dupprintf(
-            "PPK 格式版本 %u 高于"
-            "①本程序支持的最新版本（3）；②本程序支持的最高版本（3）", params->fmt_version);
+            "PPK 格式版本 %u 高于本程序支持的最高版本（3）",
+            params->fmt_version);
     if (params->fmt_version == 3 && encrypted) {
         const struct ppk_cipher *ciphertype = &ppk_cipher_aes256_cbc;
         uint32_t taglen = ciphertype->keylen + ciphertype->ivlen + 32;

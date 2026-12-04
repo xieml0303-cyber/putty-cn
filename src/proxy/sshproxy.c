@@ -510,8 +510,7 @@ static SeatPromptResult sshproxy_confirm_weak_cached_hostkey(
     sshproxy_error(sp, sb->s);
     strbuf_free(sb);
 
-    return SPR_SW_ABORT("非交互式 SSH 代理无法确认"
-                        "①缓存中的弱主机密钥；②缓存的主机密钥强度不足");
+    return SPR_SW_ABORT("非交互式 SSH 代理无法确认缓存中的弱主机密钥");
 }
 
 static const SeatDialogPromptDescriptions *sshproxy_prompt_descriptions(

@@ -473,8 +473,8 @@ static void proxy_socks5_process_queue(ProxyNegotiator *pn)
             s->response_addr_length = len;
             break;
         } else {
-            pn->error = dupprintf("①SOCKS 代理响应包含未知的；②SOCKS 代理响应包含未知内容"
-                                  "address type %d", (int)data[3]);
+            pn->error = dupprintf("SOCKS 代理响应包含未知的地址类型 %d",
+                                  (int)data[3]);
             crStopV;
         }
 
