@@ -2773,6 +2773,13 @@ void dlg_set_button_muted(dlgparam *dp, int base_id, bool muted)
     (void)muted;
 }
 
+void dlg_set_button_stopping(dlgparam *dp, int base_id, bool stopping)
+{
+    (void)dp;
+    (void)base_id;
+    (void)stopping;
+}
+
 void dlg_set_ctrl_visible(dlgparam *dp, int base_id, bool visible)
 {
     (void)dp;

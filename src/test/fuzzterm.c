@@ -186,6 +186,8 @@ int dlg_get_ctrl_base_id(dlgparam *dp, dlgcontrol *ctrl)
 { (void)dp; (void)ctrl; return -1; }
 void dlg_set_button_muted(dlgparam *dp, int base_id, bool muted)
 { (void)dp; (void)base_id; (void)muted; }
+void dlg_set_button_stopping(dlgparam *dp, int base_id, bool stopping)
+{ (void)dp; (void)base_id; (void)stopping; }
 void dlg_set_ctrl_visible(dlgparam *dp, int base_id, bool visible)
 { (void)dp; (void)base_id; (void)visible; }
 bool dlg_navigate_to(dlgparam *dp, const char *pathname)

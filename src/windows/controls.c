@@ -2386,6 +2386,17 @@ bool dlg_navigate_to(dlgparam *dp, const char *pathname)
  */
 #define CN_MUTED_PROP "cn_muted_button"
 
+/*
+ * cn: 「停止态」按钮 —— 操作进行中，触点按钮的文案已改成「停止」，
+ * 再给它换个文字颜色，以便和正常的「连接 / 文件传输」一眼分开
+ * （2026-12-04 主人要求「改文字颜色」）。
+ *
+ * 复用同一套自绘子类，只是多认一个属性、多一种配色。红色够深，
+ * 深色主题与浅色主题上都看得清。
+ */
+#define CN_STOP_PROP "cn_stop_button"
+#define CN_STOP_TEXT_COLOR  RGB(192, 32, 32)
+
 static LRESULT CALLBACK cn_muted_button_subclass(
     HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
     UINT_PTR subclass_id, DWORD_PTR ref_data)
@@ -2397,6 +2408,7 @@ static LRESULT CALLBACK cn_muted_button_subclass(
         RECT r;
         wchar_t text[128];
         bool muted = GetProp(hwnd, CN_MUTED_PROP) != NULL;
+        bool stopping = GetProp(hwnd, CN_STOP_PROP) != NULL;
         bool disabled = !IsWindowEnabled(hwnd);
         UINT state = SendMessage(hwnd, BM_GETSTATE, 0, 0);
         bool pressed = (state & BST_PUSHED) != 0;
@@ -2415,7 +2427,9 @@ static LRESULT CALLBACK cn_muted_button_subclass(
         DrawEdge(hdc, &r, pressed ? EDGE_SUNKEN : EDGE_RAISED,
                  BF_RECT | BF_MIDDLE);
 
-        textcol = disabled ? GetSysColor(COLOR_GRAYTEXT) :
+        /* 停止态优先级最高：它就是当前最该被看见的那个按钮。 */
+        textcol = stopping ? CN_STOP_TEXT_COLOR :
+            disabled ? GetSysColor(COLOR_GRAYTEXT) :
             muted ? GetSysColor(COLOR_GRAYTEXT) :
             GetSysColor(COLOR_BTNTEXT);
 
@@ -2482,6 +2496,38 @@ void dlg_set_button_muted(dlgparam *dp, int base_id, bool muted){
         RemoveProp(hwnd, CN_MUTED_PROP);
 
     /* 已挂过子类的按钮会自行重画；没挂的说明是首次，补挂一次。 */
+    if (!GetProp(hwnd, "cn_muted_subclassed")) {
+        SetWindowSubclass(hwnd, cn_muted_button_subclass, 1, 0);
+        SetProp(hwnd, "cn_muted_subclassed", (HANDLE)1);
+    }
+
+    InvalidateRect(hwnd, NULL, FALSE);
+    UpdateWindow(hwnd);
+}
+
+/*
+ * cn: 把按钮标成 / 取消「停止态」（红字）。
+ *
+ * 与 dlg_set_button_muted 同一套自绘子类，只换配色的来源。操作进行中
+ * 触发按钮的文字已改成「停止」，再染红以便与正常按钮一眼分开。
+ */
+void dlg_set_button_stopping(dlgparam *dp, int base_id, bool stopping)
+{
+    HWND hwnd;
+
+    if (!dp || !dp->hwnd)
+        return;
+
+    hwnd = GetDlgItem(dp->hwnd, base_id);
+    if (!hwnd)
+        return;
+
+    if (stopping)
+        SetProp(hwnd, CN_STOP_PROP, (HANDLE)1);
+    else
+        RemoveProp(hwnd, CN_STOP_PROP);
+
+    /* 与置灰共用同一个子类，挂过一次就不必再挂。 */
     if (!GetProp(hwnd, "cn_muted_subclassed")) {
         SetWindowSubclass(hwnd, cn_muted_button_subclass, 1, 0);
         SetProp(hwnd, "cn_muted_subclassed", (HANDLE)1);

@@ -45,6 +45,7 @@
 #include "win-gui-seat.h"
 #include "sftpxfer.h"
 #include "cn-toast.h"   /* 传输结果提示条，与会话窗口菜单反馈共用一套 */
+#include "cn-loading.h" /* 连接中的小转圈与勾叉，与配置框「连接」共用一套 */
 /* 图标资源 ID（IDI_SFTPXFER），与 putty.rc 共用同一份编号。 */
 #include "putty-rc.h"
 
@@ -182,16 +183,12 @@ typedef struct SftpWin {
     bool sort_asc_local, sort_asc_remote;     /* true=升序 */
 
     /*
-     * cn: 打开过程的加载动画状态（原为文件级全局 the_loading）。
-     * 生命周期与窗口结构一致：打开失败就地回收 sw 时动画状态一并
-     * 消失，不给多窗口扩展留共享态隐患。menuspin 窗口经
-     * GWLP_USERDATA 反查所属 sw。
+     * cn: 打开过程的加载动画状态。
+     *
+     * 实现已抽到 cn-loading.c，与配置框「连接」按钮共用同一套（转圈、
+     * 显隐规则、勾/叉节奏只有一份）。这里只留一个状态槽。
      */
-    struct {
-        HWND menuspin;          /* 锚点旁小转圈；无锚点时为 NULL */
-        int frame;
-        int done;               /* CN_LOADING_DONE_* */
-    } loading;
+    CnLoading loading;
 
     /*
      * cn: 结果提示条（toast）。
@@ -9001,186 +8998,9 @@ static LRESULT CALLBACK cn_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
 /* ----------------------------------------------------------------------
  * 打开过程中的加载动画。
  *
- * 点「文件传输」到窗口就绪之间隔着 SSH 连接 + 认证 + SFTP 握手，同步
- * 等待全程走 sftp_pump 的消息泵，所以动画用 SetTimer 驱动就能转起来。
- * 两处动画：居中弹窗（转圈 + 阶段文字）与菜单项旁的小转圈。
+ * 转圈/勾叉的实现在 cn-loading.c（与配置框「连接」按钮共用一份），
+ * 这里只留锚点定位与生命周期薄封装。
  */
-
-/* 8 段式转圈：8 条径向短线，亮度沿圆周递减，frame 递增即旋转。 */
-static void cn_spinner_draw(HDC hdc, int frame, int cx, int cy, int r)
-{
-    for (int i = 0; i < 8; i++) {
-        double ang = ((frame * 45 + i * 45) % 360) * 3.14159265358979 / 180.0;
-        double ca = cos(ang), sa = sin(ang);
-        int x1 = cx + (int)(ca * r * 0.45);
-        int y1 = cy + (int)(sa * r * 0.45);
-        int x2 = cx + (int)(ca * r);
-        int y2 = cy + (int)(sa * r);
-        /* 头部最亮（接近黑），尾部渐隐到浅灰。 */
-        int v = 60 + i * 24;
-        HPEN pen = CreatePen(PS_SOLID, cn_dpi(2), RGB(v, v, v));
-        HGDIOBJ old = SelectObject(hdc, pen);
-
-        MoveToEx(hdc, x1, y1, NULL);
-        LineTo(hdc, x2, y2);
-        SelectObject(hdc, old);
-        DeleteObject(pen);
-    }
-}
-
-#define CN_LOADING_DONE_NONE  0   /* 还在转圈 */
-#define CN_LOADING_DONE_OK    1   /* 成功：绿色勾 */
-#define CN_LOADING_DONE_FAIL  2   /* 失败：红色叉 */
-
-/*
- * cn: 加载动画状态收进 SftpWin（原为文件级全局 the_loading）。生命周期
- * 与窗口结构一致：打开失败就地回收 sw 时动画状态一并消失，不给
- * 多窗口扩展留共享态隐患。menuspin 窗口经 GWLP_USERDATA 反查 sw。
- */
-
-/* 画结果符号：done 状态下替代转圈，绿色勾或红色叉。 */
-static void cn_result_mark_draw(HDC hdc, const RECT *rc, const SftpWin *sw)
-{
-    COLORREF c = sw->loading.done == CN_LOADING_DONE_OK
-        ? RGB(16, 124, 16)      /* Windows 主题绿 */
-        : RGB(196, 43, 28);     /* Windows 主题红 */
-    HPEN pen = CreatePen(PS_SOLID, cn_dpi(3), c);
-    HGDIOBJ old = SelectObject(hdc, pen);
-    int w = rc->right - rc->left, h = rc->bottom - rc->top;
-
-    SetBkMode(hdc, TRANSPARENT);
-    if (sw->loading.done == CN_LOADING_DONE_OK) {
-        MoveToEx(hdc, rc->left + MulDiv(w, 22, 100),
-                 rc->top + MulDiv(h, 55, 100), NULL);
-        LineTo(hdc, rc->left + MulDiv(w, 42, 100),
-               rc->top + MulDiv(h, 74, 100));
-        LineTo(hdc, rc->left + MulDiv(w, 80, 100),
-               rc->top + MulDiv(h, 28, 100));
-    } else {
-        MoveToEx(hdc, rc->left + MulDiv(w, 24, 100),
-                 rc->top + MulDiv(h, 24, 100), NULL);
-        LineTo(hdc, rc->left + MulDiv(w, 76, 100),
-               rc->top + MulDiv(h, 76, 100));
-        MoveToEx(hdc, rc->left + MulDiv(w, 76, 100),
-                 rc->top + MulDiv(h, 24, 100), NULL);
-        LineTo(hdc, rc->left + MulDiv(w, 24, 100),
-               rc->top + MulDiv(h, 76, 100));
-    }
-    SelectObject(hdc, old);
-    DeleteObject(pen);
-}
-
-/*
- * cn: owner 这条顶层窗口链现在是否占着前台。
- *
- * 用 GA_ROOTOWNER 把两侧都归到「根 owner」再比：这样子窗口弹出的
- * 下拉列表、owned 的对话框都算同一条链，不会因为临时弹出个 combo
- * 列表就把小转圈误判成「切走了」而闪一下。
- *
- * 拿不到前台窗口时按「算在」处理，宁可显示也不要莫名其妙地藏掉。
- */
-static bool cn_owner_is_active(HWND owner)
-{
-    HWND fg = GetForegroundWindow();
-
-    if (!fg)
-        return true;
-    return GetAncestor(fg, GA_ROOTOWNER) == GetAncestor(owner, GA_ROOTOWNER);
-}
-
-/*
- * cn: 按「owner 链是否前台」校正小转圈显隐。timer 与创建时共用。
- */
-static void cn_menuspin_update_visibility(HWND hwnd)
-{
-    HWND owner = GetWindow(hwnd, GW_OWNER);
-    bool want = true;
-
-    if (owner) {
-        want = !IsIconic(owner) && IsWindowVisible(owner) &&
-               cn_owner_is_active(owner);
-    }
-    if (want != !!IsWindowVisible(hwnd)) {
-        ShowWindow(hwnd, want ? SW_SHOWNOACTIVATE : SW_HIDE);
-        if (want)
-            UpdateWindow(hwnd);
-    }
-    if (!want)
-        return;
-    /*
-     * cn: 显示期间要在「非置顶层」里排最上。
-     *
-     * 传输窗口本身也是同一 owner 的 owned 窗口，且比转圈晚创建，
-     * 按 Windows 默认 z-order 会盖在转圈前面 —— 这正是 2026-12-04
-     * 摘掉 TOPMOST 后「转圈完全不显」的另一半原因。用 HWND_TOP
-     * 只在本层拔尖，不会跑到别的程序前面去。
-     */
-    if (!GetWindow(hwnd, GW_HWNDPREV))
-        return;
-    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-}
-
-/*
- * 锚点旁小转圈的过程：自己的 timer 推帧；转圈结束后定格为勾或叉。
- */
-static LRESULT CALLBACK cn_menuspin_proc(HWND hwnd, UINT msg,
-                                         WPARAM wparam, LPARAM lparam)
-{
-    /*
-     * cn: 动画状态属于创建它的那个 sw（GWLP_USERDATA 反查）。
-     * WM_CREATE 阶段 USERDATA 尚未写入，此时不该有任何绘制/定时器
-     * 消息需要处理，直接走默认过程即可。
-     */
-    SftpWin *sw = (SftpWin *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-
-    switch (msg) {
-      case WM_TIMER:
-        /*
-         * cn: 小转圈的显隐完全跟着 owner 走，不靠 TOPMOST 硬顶。
-         *
-         * 规则：owner 或者它 owned 的窗口占据前台，就显示；切到别的
-         * 程序、或 owner 已最小化，就把自己藏起来。这样「转圈压着菜单/
-         * 按钮」和「切走时不留孤儿图标」两件事同时成立。
-         *
-         * 2026-12-04 教训：早先版本靠 WS_EX_TOPMOST 保证可见，结果切
-         * 到任何别的程序它都悬在最上；去掉 TOPMOST 又会被 owner 压到
-         * 后面彻底不可见。显隐必须主动判断，不能交给 z-order。
-         */
-        {
-            cn_menuspin_update_visibility(hwnd);
-            if (!IsWindowVisible(hwnd))
-                return 0;
-        }
-        if (!sw)
-            return 0;
-        sw->loading.frame++;
-        /* 每帧擦底重画：18px 小窗闪不出来，残影必须干净。 */
-        InvalidateRect(hwnd, NULL, TRUE);
-        return 0;
-      case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc;
-
-        GetClientRect(hwnd, &rc);
-        if (sw->loading.done != CN_LOADING_DONE_NONE) {
-            cn_result_mark_draw(hdc, &rc, sw);
-        } else {
-            cn_spinner_draw(hdc, sw->loading.frame,
-                            rc.right / 2, rc.bottom / 2,
-                            (rc.bottom < rc.right ? rc.bottom : rc.right) / 2
-                            - cn_dpi(1));
-        }
-        EndPaint(hwnd, &ps);
-        return 0;
-      }
-      case WM_NCHITTEST:
-        /* 不抢鼠标：菜单栏照常响应点击。 */
-        return HTTRANSPARENT;
-    }
-    return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
 
 /* 找 parent 菜单栏里「文件传输」项的屏幕矩形；找不到返回 false。 */
 static bool cn_find_xfer_menu_item(HWND parent, RECT *out)
@@ -9266,85 +9086,34 @@ static bool cn_find_config_xfer_button(RECT *out, HWND *owner_out)
     return true;
 }
 
-/* 建锚点旁小转圈；找不到锚点（独立启动等）就不显示。 */
-static void cn_loading_create(HWND parent, SftpWin *sw)
+/* 建锚点旁小转圈；找不到锚点（独立启动等）就不显示。
+ *
+ * 具体窗口、动画、显隐规则都在 cn-loading.c 里，这里只负责找到锚点
+ * 并决定贴左边（配置框按钮）还是贴右边（会话窗口菜单项）。
+ */
+static void cn_loading_open(HWND parent, SftpWin *sw)
 {
-    static const wchar_t spinclass[] = L"PuTTYSftpMenuSpin";
-    HINSTANCE inst = GetModuleHandle(NULL);
-    WNDCLASSW wc;
+    RECT mr;
+    HWND owner = NULL;
+    bool on_menu = parent && cn_find_xfer_menu_item(parent, &mr);
 
-    memset(&sw->loading, 0, sizeof(sw->loading));
-
-    /*
-     * 锚点旁小转圈。菜单栏场景贴项右端（左边是相邻菜单项，放左侧会
-     * 盖字）；配置框按钮场景放按钮左侧框外 —— 压进框内会遮住「(F)」
-     * 字样，主人要求挪出去。
-     */
-    {
-        RECT mr;
-        HWND owner = NULL;
-        bool on_menu = parent && cn_find_xfer_menu_item(parent, &mr);
-        bool have = on_menu;
-
-        if (on_menu)
-            owner = parent;
-        if (!have)
-            have = cn_find_config_xfer_button(&mr, &owner);
-        if (have) {
-            int ssize = cn_dpi(18);
-            int sx = on_menu
-                ? mr.right - ssize - cn_dpi(3)
-                : mr.left - ssize - cn_dpi(4);
-            int sy = mr.top + ((mr.bottom - mr.top) - ssize) / 2;
-
-            if (!GetClassInfoW(inst, spinclass, &wc)) {
-                memset(&wc, 0, sizeof(wc));
-                wc.lpfnWndProc = cn_menuspin_proc;
-                wc.hInstance = inst;
-                wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-                wc.lpszClassName = spinclass;
-                RegisterClassW(&wc);
-            }
-            /*
-             * cn: 小转圈只许在「打开过程」这一小段时间存在，且不能污染
-             * 别的程序。
-             *
-             * 2026-12-04 第二轮教训：WS_EX_TOPMOST 与 owner 是一对死结——
-             *   · 带 TOPMOST：owner 最小化/切走它仍悬在桌面最前（主人截图）；
-             *   · 去 TOPMOST：owner 一激活就把它压到后面，彻底不显。
-             * 结论是「别交给 z-order 决定」，改成显隐由代码判断：
-             * owner 链占前台才显示，否则 SW_HIDE。见
-             * cn_menuspin_update_visibility()，timer 每帧校一次。
-             */
-            sw->loading.menuspin = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                spinclass, NULL, WS_POPUP,
-                sx, sy, ssize, ssize, owner, NULL, inst, NULL);
-            if (sw->loading.menuspin) {
-                /*
-                 * cn: menuspin 的回调要取动画状态，而它属于这个 sw；
-                 * 存进 GWLP_USERDATA 供 cn_menuspin_proc 反查。
-                 */
-                SetWindowLongPtrW(sw->loading.menuspin, GWLP_USERDATA,
-                                  (LONG_PTR)sw);
-                SetTimer(sw->loading.menuspin, 1, 33, NULL);
-                /* 首帧也走同一套判据，避免创建瞬间就抢镜。 */
-                cn_menuspin_update_visibility(sw->loading.menuspin);
-                if (IsWindowVisible(sw->loading.menuspin))
-                    UpdateWindow(sw->loading.menuspin);
-            }
-        }
+    if (on_menu) {
+        owner = parent;
+    } else if (!cn_find_config_xfer_button(&mr, &owner)) {
+        memset(&sw->loading, 0, sizeof(sw->loading));
+        return;
     }
+    /*
+     * 菜单项贴右边：左边是相邻菜单项，放左侧会盖字。
+     * 配置框按钮贴左边：压进框内会遮住「(F)」字样。
+     */
+    cn_loading_create_side(&sw->loading, owner, &mr, NULL, on_menu);
 }
 
 /* 转圈定格为结果符号：成功绿勾，失败红叉。 */
-static void cn_loading_set_done(SftpWin *sw, bool ok)
+static void cn_loading_mark(SftpWin *sw, bool ok)
 {
-    sw->loading.done = ok ? CN_LOADING_DONE_OK : CN_LOADING_DONE_FAIL;
-    if (sw->loading.menuspin) {
-        KillTimer(sw->loading.menuspin, 1);
-        InvalidateRect(sw->loading.menuspin, NULL, TRUE);
-    }
+    cn_loading_set_done(&sw->loading, ok);
 }
 
 /*
@@ -9353,35 +9122,12 @@ static void cn_loading_set_done(SftpWin *sw, bool ok)
  */
 static void cn_loading_dwell(SftpWin *sw, int msec)
 {
-    DWORD start = GetTickCount();
-    MSG msg;
-
-    while (sw && sw->loading.menuspin &&
-           GetTickCount() - start < (DWORD)msec) {
-        DWORD wait = (DWORD)msec - (GetTickCount() - start);
-        DWORD r = MsgWaitForMultipleObjects(0, NULL, FALSE, wait,
-                                            QS_ALLINPUT);
-        /*
-         * 定格阶段 timer 已经停了，显隐得在这里手动校：主人这时候切去
-         * 别的程序，勾/叉同样不许赖在最前面。
-         */
-        cn_menuspin_update_visibility(sw->loading.menuspin);
-        if (r == WAIT_OBJECT_0) {
-            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-    }
+    cn_loading_pump_ms(&sw->loading, msec);
 }
 
-static void cn_loading_destroy(SftpWin *sw)
+static void cn_loading_close(SftpWin *sw)
 {
-    if (sw->loading.menuspin) {
-        KillTimer(sw->loading.menuspin, 1);
-        DestroyWindow(sw->loading.menuspin);
-    }
-    memset(&sw->loading, 0, sizeof(sw->loading));
+    cn_loading_destroy(&sw->loading);
 }
 
 /*
@@ -9428,6 +9174,35 @@ static void cn_sftpwin_dispose(SftpWin *sw)
 bool sftp_window_is_open(void)
 {
     return the_sftpwin != NULL;
+}
+
+/*
+ * cn: 「有操作正在连接/打开中」的全局互斥标志。
+ *
+ * 「连接」的 TCP 探测和「文件传输」的开窗都会在等待期间泵消息，配置框
+ * 上另一个按钮这时还能被点到 —— 不拦就是两条连接并行（2026-12-04 主人
+ * 实测：点连接期间又点文件传输，两个功能一起跑）。
+ *
+ * 单线程 GUI，标志就是个普通 bool，不需要原子操作。
+ */
+static bool cn_busy_flag = false;
+
+bool cn_busy_active(void)
+{
+    return cn_busy_flag;
+}
+
+bool cn_busy_try_begin(void)
+{
+    if (cn_busy_flag)
+        return false;
+    cn_busy_flag = true;
+    return true;
+}
+
+void cn_busy_end(void)
+{
+    cn_busy_flag = false;
 }
 
 /*
@@ -9486,7 +9261,7 @@ char *sftp_window_open(Conf *conf, HWND parent)
     sw->sort_asc_remote = true;
 
     /* 加载动画：弹窗 + 菜单项旁小转圈，连接/握手全程可见。 */
-    cn_loading_create(parent, sw);
+    cn_loading_open(parent, sw);
 
     if (!GetClassInfoW(inst, classname, &wc)) {
         memset(&wc, 0, sizeof(wc));
@@ -9624,7 +9399,7 @@ char *sftp_window_open(Conf *conf, HWND parent)
     if (!sw->hwnd) {
         sfree(sw);
         SetCursor(LoadCursor(NULL, IDC_ARROW));
-        cn_loading_destroy(sw);
+        cn_loading_close(sw);
         opening = false;
         return dupstr("无法创建传输窗口。");
     }
@@ -9652,14 +9427,14 @@ char *sftp_window_open(Conf *conf, HWND parent)
     sw->sx = sftp_xfer_open(conf, sw->hwnd, &errmsg);
     if (!sw->sx) {
         cn_set_status(sw, errmsg ? errmsg : "连接远端失败。");
-            cn_loading_set_done(sw, false);
+            cn_loading_mark(sw, false);
         cn_loading_dwell(sw, 500);
         failmsg = errmsg ? errmsg : dupstr("连接远端失败。");
         errmsg = NULL;                  /* 所有权已转移，别再 sfree */
     } else if (!sftp_xfer_init(sw->sx)) {
         const char *fxerr = fxp_error();
         cn_set_status(sw, "SFTP 握手失败。");
-            cn_loading_set_done(sw, false);
+            cn_loading_mark(sw, false);
         cn_loading_dwell(sw, 500);
         failmsg = dupstr(fxerr ? fxerr : "SFTP 握手失败。");
     } else {
@@ -9669,7 +9444,7 @@ char *sftp_window_open(Conf *conf, HWND parent)
         cn_refresh_remote(sw);
         cn_set_status(sw, "就绪。选文件后按中间箭头传输。");
         /* 绿勾停一拍再显示传输窗口；配置框紧随其后关闭（config.c）。 */
-        cn_loading_set_done(sw, true);
+        cn_loading_mark(sw, true);
         cn_loading_dwell(sw, 500);
     }
 
@@ -9679,7 +9454,7 @@ char *sftp_window_open(Conf *conf, HWND parent)
      * cn_loading_destroy 必须在返回前完成，绝不能留下 TOPMOST 的 18px
      * spinner 挂在全屏最前（2026-11-06 事故的可见残留之一）。
      */
-    cn_loading_destroy(sw);
+    cn_loading_close(sw);
     SetCursor(LoadCursor(NULL, IDC_ARROW));
     if (sw->remotedir == NULL) {
         /*

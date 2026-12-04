@@ -89,6 +89,7 @@ add_executable(putty
   sftpwin.c
   cn-crash-trace.c
   cn-toast.c
+  cn-loading.c
   cn-passbox-icons.c
   cn-folder-icon.c
   ${CMAKE_SOURCE_DIR}/ssh/sftp.c

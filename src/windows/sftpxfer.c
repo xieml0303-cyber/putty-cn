@@ -18,6 +18,7 @@
  */
 
 #include <winsock2.h> /* 必须放在最前面 */
+#include <ws2tcpip.h> /* getaddrinfo / struct addrinfo（cn_probe_tcp_connect 用） */
 #include <assert.h>
 #include <errno.h>
 #include <limits.h>
@@ -1692,6 +1693,148 @@ void sftp_xfer_close(SftpXfer *sx)
     if (sftp_active == sx)
         sftp_active = NULL;
     sfree(sx);
+}
+
+/* ----------------------------------------------------------------------
+ * cn: 终端「连接」按钮的 TCP 预连接探测。
+ *
+ * 「连接」原来是点完就关配置框、立刻开终端窗口，不管远端通不通 ——
+ * 窗口先弹出来，再在窗里报错。主人要求改成「先转圈，对方有回包就先
+ * 打勾，然后才开窗」，与「文件传输」一致。
+ *
+ * 只做 TCP 三次握手，不建 SSH 后端：
+ *   - 不碰认证、主机密钥确认这些必须依赖终端窗口的交互；
+ *   - 不起后端就不必借全局传输槽位，没有并发风险；
+ *   - 语义简单：端口开着、对端有回包 —— 就是主人要的那个勾。
+ *
+ * 已知代价：只测到 TCP 层，对端是 SSH 但密码错的情况探测仍会通过，
+ * 那类错误照旧在正式窗口里报。这是主人 2026-12-04 明确接受的取舍。
+ * ---------------------------------------------------------------------- */
+
+bool cn_probe_tcp_connect(const char *host, int port,
+                          bool (*pump)(void *ctx), void *pumpctx,
+                          char **errmsg)
+{
+    struct addrinfo hints, *ai = NULL, *p;
+    SOCKET s;
+    char portstr[16];
+    int rc;
+    bool ok = false;
+    bool cancelled = false;
+
+    if (errmsg)
+        *errmsg = NULL;
+
+    if (!host || !*host) {
+        if (errmsg)
+            *errmsg = dupstr("没有填写主机名称。");
+        return false;
+    }
+
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    sprintf(portstr, "%d", port);
+
+    rc = getaddrinfo(host, portstr, &hints, &ai);
+    if (rc != 0 || !ai) {
+        if (errmsg)
+            *errmsg = dupprintf("无法解析主机名「%s」。", host);
+        return false;
+    }
+
+    for (p = ai; p; p = p->ai_next) {
+        u_long nb = 1;
+        int err = 0;
+        bool done = false;
+
+        /*
+         * 每个候选地址各自连一遍：主机名可能同时有 A 和 AAAA，
+         * IPv6 不通时还要能退到 IPv4，别第一个失败就整体判死。
+         */
+        s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (s == INVALID_SOCKET)
+            continue;
+
+        /*
+         * 非阻塞 connect + 轮询等待。绝不能阻塞 connect：那样整个
+         * 调用期间不泵消息，转圈动画会一起冻住，等于没有转圈。
+         *
+         * 每轮 select 30ms（顺带当动画帧间隔），超时后调一次 pump
+         * 让调用方跑消息泵、重绘转圈，再继续等。
+         */
+        ioctlsocket(s, FIONBIO, &nb);
+        if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) {
+            done = true;
+        } else if (WSAGetLastError() != WSAEWOULDBLOCK) {
+            err = WSAGetLastError();
+        } else {
+            fd_set wfds, efds;
+            for (;;) {
+                struct timeval tv;
+                int sr;
+
+                FD_ZERO(&wfds);
+                FD_ZERO(&efds);
+                FD_SET(s, &wfds);
+                FD_SET(s, &efds);
+                tv.tv_sec = 0;
+                tv.tv_usec = 30000;   /* 30ms 一帧 */
+                sr = select(0, NULL, &wfds, &efds, &tv);
+                if (sr > 0) {
+                    int soerr = 0;
+                    int slen = sizeof(soerr);
+
+                    getsockopt(s, SOL_SOCKET, SO_ERROR,
+                               (char *)&soerr, &slen);
+                    if (soerr == 0) {
+                        done = true;
+                    } else {
+                        err = soerr;
+                    }
+                    break;
+                }
+                /* sr == 0：还在连；泵一次消息让转圈转起来。 */
+                if (pump && pump(pumpctx)) {
+                    /* 用户点了「停止」：立刻退出，不当作连接失败。 */
+                    cancelled = true;
+                    break;
+                }
+            }
+            if (cancelled)
+                break;
+        }
+
+        closesocket(s);
+
+        if (done) {
+            ok = true;
+            break;
+        }
+        if (cancelled)
+            break;
+        if (errmsg) {
+            sfree(*errmsg);
+            *errmsg = dupstr(winsock_error_string(err));
+        }
+    }
+
+    freeaddrinfo(ai);
+
+    /* 用户主动中断：既不算成功也不算失败，调用方按「已取消」处理。 */
+    if (cancelled) {
+        if (errmsg) {
+            sfree(*errmsg);
+            *errmsg = NULL;
+        }
+        return false;
+    }
+
+    if (!ok && errmsg && !*errmsg)
+        *errmsg = dupstr("无法连接到目标主机。");
+
+    return ok;
 }
 
 /* ----------------------------------------------------------------------

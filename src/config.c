@@ -18,6 +18,8 @@
 #include "storage.h"
 #include "tree234.h"
 #include "windows/cn-passbox-icons.h"
+#include "windows/sftpxfer.h"    /* cn: 连接前握手层探测 sftp_probe_ssh_connect */
+#include "windows/cn-loading.h"  /* cn: 连接中的小转圈与勾叉（与文件传输共用） */
 
 #define PRINTER_DISABLED_STRING "无（禁止打印）"
 
@@ -908,6 +910,60 @@ bool cn_take_xfer_request(void)
 }
 
 /*
+ * cn: 「连接 / 文件传输」操作期间，按钮变成「停止」并支持主动中断。
+ *
+ * 状态机（2026-12-04 主人要求）：
+ *
+ *   CN_OP_NONE  —— 空闲。按钮显示「连接」「文件传输」。
+ *   操作开始    —— 进入 CN_OP_CONNECT 或 CN_OP_XFER，占住 cn_busy，
+ *                  并把对应按钮文案改成「停止」。
+ *   操作期间    —— 再点那两个按钮中的任一个（它们这时都叫「停止」）
+ *                  就是请求中断：置 cn_op_stop_requested。
+ *   操作结束    —— 无论成功、失败还是被中断，都回到 NONE、恢复文案。
+ *
+ * 为什么按钮要改成「停止」而不是另加一个按钮：主人明确要求「点击后原本
+ * 的文案变更为停止」，且不需要二次确认。
+ *
+ * 中断是协作式的：探测/等待循环每一轮检查 cn_op_stop_requested，
+ * 看到就提前收尾。不做强杀 —— 这两条链路正持有着 socket 与后端状态，
+ * 硬断会留下半死连接。
+ */
+enum { CN_OP_NONE = 0, CN_OP_CONNECT, CN_OP_XFER };
+
+static int cn_op_kind = CN_OP_NONE;
+static bool cn_op_stop_requested = false;
+
+/* 这两个按钮在操作期间的文案与恢复文案。 */
+#define CN_OP_TEXT_CONNECT   "连接(O)"
+#define CN_OP_TEXT_XFER      "文件传输(F)"
+#define CN_OP_TEXT_STOP      "停止(S)"
+
+/*
+ * 把某个按钮的文案设成 text。用 dlg_label_change：它会按控件的快捷
+ * 键设置做转义，直接 dlg_text_set 只认 CTRL_TEXT，对按钮是断言失败。
+ */
+static void cn_set_button_label(dlgparam *dlg, dlgcontrol *ctrl,
+                                const char *text)
+{
+    if (ctrl)
+        dlg_label_change(ctrl, dlg, text);
+}
+
+/* 给按钮上 / 下「停止态」红字。 */
+static void cn_set_button_stopping(dlgparam *dlg, dlgcontrol *ctrl,
+                                   bool stopping)
+{
+    int id;
+
+    if (!ctrl)
+        return;
+    id = dlg_get_ctrl_base_id(dlg, ctrl);
+    if (id < 0)
+        return;
+    dlg_set_button_stopping(dlg, id, stopping);
+}
+
+/*
  * cn: 用户在会话页点了「记录日志」。
  *
  * 需求是「一次性生效」：只在本次连接记，绝不写注册表、也不让保存按钮
@@ -1710,6 +1766,40 @@ struct sessionsaver_data {
     bool midsession;
 };
 
+/*
+ * 进入「操作中」：把触发那个按钮改成红字「停止」，另一个按钮保持原
+ * 文案但置灰（不可点）—— 只允许停当前这个操作，不让人误以为两个都
+ * 能独立停（2026-12-04 主人选定）。
+ */
+static void cn_op_begin(dlgparam *dlg, struct sessionsaver_data *ssd,
+                        int kind)
+{
+    cn_op_kind = kind;
+    cn_op_stop_requested = false;
+    if (kind == CN_OP_CONNECT) {
+        cn_set_button_label(dlg, ssd->okbutton, CN_OP_TEXT_STOP);
+        cn_set_button_stopping(dlg, ssd->okbutton, true);
+        set_button_muted(dlg, ssd->xferbutton, true);
+    } else {
+        cn_set_button_label(dlg, ssd->xferbutton, CN_OP_TEXT_STOP);
+        cn_set_button_stopping(dlg, ssd->xferbutton, true);
+        set_button_muted(dlg, ssd->okbutton, true);
+    }
+}
+
+/* 退出「操作中」：恢复文案与配色，把选择权交回给正常刷新逻辑。 */
+static void cn_op_end(dlgparam *dlg, struct sessionsaver_data *ssd)
+{
+    cn_set_button_label(dlg, ssd->okbutton, CN_OP_TEXT_CONNECT);
+    cn_set_button_stopping(dlg, ssd->okbutton, false);
+    if (ssd->xferbutton) {
+        cn_set_button_label(dlg, ssd->xferbutton, CN_OP_TEXT_XFER);
+        cn_set_button_stopping(dlg, ssd->xferbutton, false);
+    }
+    cn_op_kind = CN_OP_NONE;
+}
+
+
 static void sessionsaver_data_free(void *ssdv)
 {
     struct sessionsaver_data *ssd = (struct sessionsaver_data *)ssdv;
@@ -2181,6 +2271,24 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
         if (uedit)
             cn_clear_button_sync(uedit, uedit, false, cn_session_clear_field,
                                  NULL, (void *)(INT_PTR)CN_CLEAR_USER);
+    }
+
+    /*
+     * cn: 操作进行中，触发那个按钮已是红字「停止」，不再参与普通置灰
+     * 重算（否则会被填齐判断重新染灰）；另一个按钮维持置灰，表示此刻
+     * 不能另起一个操作。
+     */
+    if (cn_op_kind != CN_OP_NONE) {
+        if (cn_op_kind == CN_OP_CONNECT) {
+            set_button_muted(dlg, ssd->okbutton, false);
+            if (ssd->xferbutton)
+                set_button_muted(dlg, ssd->xferbutton, true);
+        } else {
+            if (ssd->xferbutton)
+                set_button_muted(dlg, ssd->xferbutton, false);
+            set_button_muted(dlg, ssd->okbutton, true);
+        }
+        return;
     }
 
     set_button_muted(dlg, ssd->okbutton, !filled);
@@ -3037,6 +3145,75 @@ char *cn_persist_default_settings(Conf *conf)
     return errmsg;
 }
 
+/*
+ * cn: 在配置框里按文字找按钮，返回它的屏幕矩形。
+ *
+ * 「连接」按钮的转圈锚点用。判据与 sftpwin.c 找「文件传输」按钮完全
+ * 一致：枚举子窗口、取文字、子串匹配。用子串是为了兼容「连接(O)」
+ * 这种带助记符后缀的写法。
+ *
+ * ⚠️ 这里直接收宽字符字面量，不做编码转换。早先版本用
+ * dup_mb_to_wc(DEFAULT_CODEPAGE, ...) 转一道，而 DEFAULT_CODEPAGE 是
+ * CP_ACP —— 在启用 UTF-8 代码页的系统上这条转换会失败，needle 变空，
+ * 按钮永远找不到，转圈就完全不出现（2026-12-04 实测事故）。
+ */
+struct cn_find_btn_ctx {
+    const wchar_t *needle;      /* 宽字符子串，如 L"连接" */
+    RECT *out;
+};
+
+static BOOL CALLBACK cn_find_button_child(HWND hwnd, LPARAM lp)
+{
+    struct cn_find_btn_ctx *ctx = (struct cn_find_btn_ctx *)lp;
+    wchar_t text[128], cls[64];
+
+    if (!GetClassNameW(hwnd, cls, (int)lenof(cls)) || wcscmp(cls, L"Button"))
+        return TRUE;
+    if (!GetWindowTextW(hwnd, text, (int)lenof(text)))
+        return TRUE;
+    if (ctx->needle && wcsstr(text, ctx->needle)) {
+        GetWindowRect(hwnd, ctx->out);
+        return FALSE;               /* 找到了，停 */
+    }
+    return TRUE;
+}
+
+static bool cn_find_button_rect(dlgparam *dlg, const wchar_t *needle,
+                                RECT *out)
+{
+    struct cn_find_btn_ctx ctx;
+
+    if (!dlg || !dlg->hwnd)
+        return false;
+    ctx.needle = needle;
+    ctx.out = out;
+    /*
+     * EnumChildWindows 在回调返回 FALSE（已找到、提前停）时返回 FALSE，
+     * 与 sftpwin.c 里同一处坑一致 —— 判定要反着写。
+     */
+    return EnumChildWindows(dlg->hwnd, cn_find_button_child,
+                            (LPARAM)&ctx) == 0;
+}
+
+/*
+ * cn: 探测等待期间的消息泵回调 —— 让转圈转起来，并回报「是否点了停止」。
+ *
+ * 非阻塞 connect 轮询时每 30ms 调一次：把待处理消息派发掉，小转圈的
+ * 定时器才会触发、重绘才跟得上。不做这个，探测期间界面连同转圈一起
+ * 冻住，看起来像卡死。
+ *
+ * 返回值：true 表示用户在这期间点了「停止」。消息泵会把按钮点击派发
+ * 进 sessionsaver_handler，那里看到操作在进行就置 cn_op_stop_requested，
+ * 这里把它转达给探测循环。
+ */
+static bool cn_probe_pump_cb(void *ctx)
+{
+    CnLoading *ld = (CnLoading *)ctx;
+
+    cn_loading_pump(ld, 0);
+    return cn_op_stop_requested;
+}
+
 static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                                  void *data, int event)
 {
@@ -3062,6 +3239,18 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
         if (ctrl == ssd->listbox)
             select_history_entry(ssd, dlg, conf);
     } else if (event == EVENT_ACTION) {
+        /*
+         * cn: 操作进行中再点「连接 / 文件传输」（此时两者文案都已变成
+         * 「停止」）—— 语义是请求中断，不是再来一次。
+         *
+         * 必须最先拦：探测/开窗期间消息泵会把按钮点击派发进来，不拦
+         * 就会又走一遍连接流程。
+         */
+        if (cn_op_kind != CN_OP_NONE &&
+            (ctrl == ssd->okbutton || ctrl == ssd->xferbutton)) {
+            cn_op_stop_requested = true;
+            return;
+        }
         if (ctrl == ssd->listbox) {
             /* Double-clicking a history entry fills it in, too; it
              * deliberately does not start a connection. */
@@ -3262,8 +3451,19 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                     dlg_mark_clean(dlg);
                 }
             }
+            /*
+             * cn: 互斥闸门。进入真正耗时的开窗之前先占位 —— 开窗期间
+             * sftp_pump 会泵消息，配置框上「连接」按钮此时仍可被点到，
+             * 不拦就是两条连接并行（2026-12-04 主人实测）。
+             * 占位失败说明另一个操作已经在跑，弹提示后原地放弃。
+             */
+            if (!cn_busy_try_begin()) {
+                dlg_error_msg(dlg, "传输窗口正在打开中。");
+                return;
+            }
             {
                 char *err = sftp_window_open(conf, NULL);
+                cn_busy_end();
                 if (err) {
                     /* dlg_error_msg 以 dp->hwnd（配置框）为 owner，天然可见 */
                     dlg_error_msg(dlg, err);
@@ -3438,6 +3638,122 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                                     conf_get_int(conf, CONF_protocol),
                                     cn_session_logtype_request != 0);
                     cn_adopt_current_folder(ssd, conf);
+                }
+                /*
+                 * cn: 与「文件传输」一致的反馈 —— 先转圈，对端有回包就
+                 * 打勾，然后才关配置框、开终端窗口；连不上就停在配置框
+                 * 里报错，改完还能重试。
+                 *
+                 * 只对网络协议走探测：串口是本机设备，直接开就行，硬套
+                 * 探测只会平白多一次失败机会。
+                 *
+                 * ⚠️ 探测只做 TCP 三次握手（见 cn_probe_tcp_connect）。
+                 * 端口开着就算通过，认证/密码错这类问题仍由正式窗口处理。
+                 */
+                if (conf_get_int(conf, CONF_protocol) != PROT_SERIAL) {
+                    RECT ar;
+                    CnLoading ld;
+                    char *perr = NULL;
+                    bool ok;
+                    DWORD t_probe;
+
+                    /*
+                     * cn: 互斥闸门。「连接」探测期间要泵消息，配置框上
+                     * 「文件传输」按钮仍可被点到 —— 不拦就是两条连接
+                     * 并行（2026-12-04 主人实测）。占位失败就提示并放弃。
+                     */
+                    if (!cn_busy_try_begin()) {
+                        dlg_error_msg(dlg, "传输窗口正在打开中。");
+                        return;
+                    }
+
+                    /*
+                     * 锚点：借用「文件传输」按钮的位置。
+                     *
+                     * 「连接」按钮左右两侧各只有 4 像素缝隙（左「文件
+                     * 传输」右「退出」），18px 的转圈贴哪边都会压到邻
+                     * 按钮上；贴上方又离按钮太远、落到端口框边上。
+                     * 主人 2026-12-04 明确要求：就用「文件传输」按钮
+                     * 左侧框外那个位置 —— 那里是已经设计好的锚点，不
+                     * 遮挡任何控件，且与文件传输的观感完全统一。
+                     */
+                    if (cn_find_button_rect(dlg, L"文件传输", &ar))
+                        cn_loading_create(&ld, dlg->hwnd, &ar, NULL);
+                    else
+                        memset(&ld, 0, sizeof(ld));
+
+                    SetCursor(LoadCursor(NULL, IDC_APPSTARTING));
+                    /*
+                     * 进入「操作中」：本按钮变红字「停止」，另一个置灰。
+                     * 再点本按钮即请求中断（handler 开头已拦）。
+                     */
+                    cn_op_begin(dlg, ssd, CN_OP_CONNECT);
+
+                    t_probe = GetTickCount();
+                    ok = cn_probe_tcp_connect(conf_get_str(conf, CONF_host),
+                                              conf_get_int(conf, CONF_port),
+                                              cn_probe_pump_cb, &ld,
+                                              &perr);
+                    /*
+                     * 本机/局域网连接常常几十毫秒就通了，转圈根本来不及
+                     * 画出来就被结果盖掉，观感上等于「没转圈」。所以设一个
+                     * 最小显示时长：不足 400ms 就补足，让主人确实看到转。
+                     *
+                     * 补时期间也可能点停止 —— 分段泵、每段查一次标志，
+                     * 一旦点了就提前跳出，不再补足。
+                     */
+                    if (!cn_op_stop_requested) {
+                        DWORD spent = GetTickCount() - t_probe;
+                        DWORD left = spent < 400 ? 400 - spent : 0;
+
+                        while (left > 0 && !cn_op_stop_requested) {
+                            DWORD step = left > 30 ? 30 : left;
+                            cn_loading_pump_ms(&ld, (int)step);
+                            left -= step;
+                        }
+                    }
+                    /*
+                     * 结果符号：
+                     *   · 成功            -> 绿勾，停 300ms
+                     *   · 失败            -> 红叉，停 500ms
+                     *   · 用户点了停止    -> 不画勾叉，直接收起转圈
+                     *
+                     * 定格停留也分段泵：这期间点「停止」意味着「别开窗
+                     * 了」，立刻收起转圈退出。
+                     */
+                    if (cn_op_stop_requested) {
+                        cn_loading_destroy(&ld);
+                    } else {
+                        DWORD left = ok ? 300 : 500;
+
+                        cn_loading_set_done(&ld, ok);
+                        while (left > 0 && !cn_op_stop_requested) {
+                            DWORD step = left > 30 ? 30 : left;
+                            cn_loading_pump_ms(&ld, (int)step);
+                            left -= step;
+                        }
+                        cn_loading_destroy(&ld);
+                    }
+                    SetCursor(LoadCursor(NULL, IDC_ARROW));
+                    /* 退出操作状态：恢复文案与配色、放开互斥闸门。 */
+                    cn_op_end(dlg, ssd);
+                    cn_busy_end();
+
+                    if (cn_op_stop_requested) {
+                        /* 用户主动停止：静默收尾，按「什么都没发生」。 */
+                        cn_op_stop_requested = false;
+                        sfree(perr);
+                        refresh_session_buttons(ssd, dlg, conf);
+                        return;
+                    }
+
+                    if (!ok) {
+                        dlg_error_msg(dlg, perr ? perr : "连接失败。");
+                        sfree(perr);
+                        refresh_session_buttons(ssd, dlg, conf);
+                        return;
+                    }
+                    sfree(perr);
                 }
                 dlg_end(dlg, 1);
             } else

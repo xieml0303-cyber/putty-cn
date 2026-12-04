@@ -46,6 +46,25 @@ typedef bool (*SftpProgressFn)(void *ctx, uint64_t done, uint64_t total);
 /* 建立独立 SFTP 连接。失败时返回 NULL，并把原因写进 *errmsg。 */
 SftpXfer *sftp_xfer_open(Conf *conf, HWND hwnd, char **errmsg);
 
+/*
+ * cn: 终端「连接」按钮的预连接探测。
+ *
+ * 只做一件事：对目标发一次 TCP 连接（三次握手），通了就返回 true。
+ * 不建 SSH 后端、不碰认证、不写任何会话状态 —— 主人要的只是「对方
+ * 有回包就先打勾、再开终端窗口」，握手后面的事照旧交给正式窗口。
+ *
+ * 等待期间是**非阻塞轮询**，每轮调一次 pump 回调，好让调用方把转圈
+ * 动画和消息泵跑起来（阻塞 connect 会让界面连同转圈一起冻住）。
+ * pump 可以为 NULL；它返回 true 表示「用户要求中断」，本函数随即
+ * 收尾返回 false 并把 *errmsg 设为 NULL（由调用方判断为「已取消」）。
+ *
+ * 失败时返回 false，*errmsg 里是原因（调用方 sfree）。
+ * 超时沿用系统的 TCP 重传上限（SYN 无应答时约 21 秒）。
+ */
+bool cn_probe_tcp_connect(const char *host, int port,
+                          bool (*pump)(void *ctx), void *pumpctx,
+                          char **errmsg);
+
 /* 协议握手，取得远端起始目录。 */
 bool sftp_xfer_init(SftpXfer *sx);
 
@@ -152,6 +171,22 @@ char *sftp_window_open(Conf *conf, HWND parent);
  * 打开传输窗，靠它判断成功与否决定是否结束配置框。
  */
 bool sftp_window_is_open(void);
+
+/*
+ * cn: 「有操作正在连接/打开中」的全局互斥标志。
+ *
+ * 「连接」的 TCP 探测与「文件传输」的开窗，两者在等待期间都会泵消息，
+ * 配置框上另一个按钮此时仍可被点击 —— 不拦的话会出现「点连接的同时
+ * 又点了文件传输」，两条连接一起跑（2026-12-04 主人实测）。
+ *
+ * 约定：
+ *   - 进入任一条耗时操作前调 cn_busy_try_begin()，返回 false 表示
+ *     已有操作在进行，调用方应直接弹提示并放弃；
+ *   - 操作结束（成功或失败、含提前 return）必须 cn_busy_end()。
+ */
+bool cn_busy_try_begin(void);
+void cn_busy_end(void);
+bool cn_busy_active(void);
 
 /*
  * 没有主消息循环时用它：打开窗口并自己跑循环，窗口关掉才返回。

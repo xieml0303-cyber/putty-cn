@@ -711,6 +711,11 @@ int dlg_get_ctrl_base_id(dlgparam *dp, dlgcontrol *ctrl);
  */
 void dlg_set_button_muted(dlgparam *dp, int base_id, bool muted);
 /*
+ * cn: 把 base_id 指定的按钮画成「停止态」（红字），同样保持可点击。
+ * 操作进行中触发按钮的文案已改成「停止」，用它染红以便与正常按钮区分。
+ */
+void dlg_set_button_stopping(dlgparam *dp, int base_id, bool stopping);
+/*
  * cn: 按 base_id 显示 / 隐藏控件（Windows: ShowWindow）。
  */
 void dlg_set_ctrl_visible(dlgparam *dp, int base_id, bool visible);
