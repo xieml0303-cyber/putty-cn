@@ -53,6 +53,20 @@ typedef struct SftpXfer {
 
     bool cancel_requested;      /* 传输中被打断（终止语义：丢弃半截） */
     bool pause_requested;       /* 传输中要求暂停（保留断点） */
+
+    /*
+     * cn: 开窗阶段被用户点了「停止」。
+     *
+     * 与 cancel_requested 严格分开：那个是「文件传到一半被终止」的
+     * 业务语义，会在传输界面里留下进度、状态栏与半截文件；这个是
+     * 「窗口还没开出来就别开了」，属于取消，必须静默收尾 —— 不打红
+     * 叉、不弹错误框、不留在进度里。
+     *
+     * 置位点：sftp_wait_connected / sftp_recvdata 等待循环里发现
+     * cn_xfer_stop_requested() 为真。读方是 sftp_xfer_open /
+     * sftp_xfer_init 的失败分支，用来把「取消」从「失败」里择出来。
+     */
+    bool connect_cancelled;
 } SftpXfer;
 
 static SftpXfer *sftp_active = NULL;
@@ -266,7 +280,18 @@ static const SeatVtable sftp_seat_vt = {
  * 返回 true 表示「有新数据」，false 表示「等超时了」。
  */
 
-static bool sftp_pump(int msec, bool want_data, size_t prev_data_size)
+/*
+ * cn: 第四个参数 cancellable —— 本次等待是否响应「停止」。
+ *
+ * 打开阶段（等握手、等 SFTP 子系统应答）传 true：轮询睡眠改成有界
+ * 100ms，用户点了停止最多 100ms 就能被看见。MSG 带 QS_ALLINPUT 本来
+ * 也会被点击唤醒，但那是巧合而非保证（比如没开鼠标捕获时点击不产生
+ * 消息），写死超时才算数。
+ *
+ * 传输阶段传 false：保持无限等待，没必要为一次关窗多醒几百次。
+ */
+static bool sftp_pump(int msec, bool want_data, size_t prev_data_size,
+                      bool cancellable)
 {
     unsigned long now = GETTICKCOUNT();
     unsigned long next;
@@ -281,6 +306,9 @@ static bool sftp_pump(int msec, bool want_data, size_t prev_data_size)
         ticks = (now - then > next - then) ? 0 : (next - now);
     } else if (msec >= 0) {
         ticks = (DWORD)msec;
+    } else if (cancellable) {
+        /* 已确认要停就别再睡；否则有界轮询，让停止最多迟到 100ms。 */
+        ticks = cn_xfer_stop_requested() ? 0 : 100;
     } else {
         ticks = INFINITE;
     }
@@ -360,7 +388,22 @@ bool sftp_recvdata(char *buf, size_t len)
                 return false;
             if (backend_exitcode(sx->backend) >= 0)
                 return false;
-            sftp_pump(-1, true, 0);
+            /*
+             * cn: 开窗阶段允许被「停止」打断。这里返回 false 会让
+             * sftp.c 置 fxp_error，但上层（sftp_xfer_init 的失败分支）
+             * 会先看 connect_cancelled 再决定是否采信错误文案 ——
+             * 取消不该被当成握手失败报给用户。
+             *
+             * 判据用 pwd 是否已取到：sftp_xfer_init 成功后才填 pwd，
+             * 之后本函数就退化成纯数据通道（文件搬运阶段），不该再
+             * 认停止标志，也不该让 pump 每 100ms 空醒一次。
+             */
+            bool opening = (sx->pwd == NULL);
+            if (opening && cn_xfer_stop_requested()) {
+                sx->connect_cancelled = true;
+                return false;
+            }
+            sftp_pump(-1, true, 0, opening);
         }
         size_t got = bufchain_fetch_consume_up_to(&sx->received_data, buf, len);
         buf += got;
@@ -412,7 +455,17 @@ static bool sftp_wait_connected(SftpXfer *sx)
             return false;
         if (backend_exitcode(sx->backend) >= 0)
             return false;
-        sftp_pump(-1, false, 0);
+        /*
+         * cn: 握手阶段是「点了文件传输之后最容易卡住」的一段（DNS、
+         * TCP、SSH 版本交换、认证全在这儿），主人点了「停止」必须
+         * 能立刻收手。置 connect_cancelled 是给上层看的信号：
+         * sftp_xfer_open 的失败分支据此安静退出，不再报「连接失败」。
+         */
+        if (cn_xfer_stop_requested()) {
+            sx->connect_cancelled = true;
+            return false;
+        }
+        sftp_pump(-1, false, 0, true);
     }
     return true;
 }
@@ -576,7 +629,13 @@ SftpXfer *sftp_xfer_open(Conf *conf, HWND hwnd, char **errmsg)
     sfree(realhost);
 
     if (!sftp_wait_connected(sx)) {
-        if (errmsg) {
+        /*
+         * cn: 取消与失败必须分家。取消时 errmsg 留 NULL —— 上层看到
+         * 「返回 NULL 且 errmsg 为 NULL」就知道是用户自己停的，静默
+         * 收尾、不弹错误框。若仍按失败填文案，主人点个停止反而会
+         * 收到「SSH 连接建立失败」，纯属添乱。
+         */
+        if (!sx->connect_cancelled && errmsg) {
             *errmsg = sx->error_message ? dupstr(sx->error_message)
                                         : dupstr("SSH 连接建立失败。");
         }

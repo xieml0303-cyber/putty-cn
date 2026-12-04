@@ -9027,10 +9027,26 @@ static bool cn_find_xfer_menu_item(HWND parent, RECT *out)
  * 「文件传输」的按钮。就地打开时配置框还开着，一定找得到；独立启动
  * （无配置框）返回 false，小转圈自动省略。
  */
+/*
+ * cn: 「文件传输」按钮的身份标记。
+ *
+ * 原判据是「按钮文字里含『文件传输』」，脆得要命：按钮一旦改文案
+ * （比如操作期间变成「停止」），锚点当场失联、转圈静默不显示。
+ * 2026-12-04 加「停止」功能时这条差点直接炸掉文件传输的转圈。
+ *
+ * 现在 config.c 的 cn_tag_session_buttons 会给该按钮打这个属性，
+ * 按属性认人，与文案彻底解耦；文字匹配只作为老路径兜底保留。
+ */
+#define CN_XFER_BTN_PROP "cn_btn_xfer"
+
 static BOOL CALLBACK cn_find_xfer_button_child(HWND hwnd, LPARAM lp)
 {
     wchar_t text[64];
 
+    if (GetPropW(hwnd, L"" CN_XFER_BTN_PROP)) {
+        GetWindowRect(hwnd, (RECT *)lp);
+        return FALSE;                   /* 找到了，停 */
+    }
     if (GetWindowTextW(hwnd, text, (int)lenof(text)) &&
         wcsstr(text, L"文件传输")) {
         GetWindowRect(hwnd, (RECT *)lp);
@@ -9119,10 +9135,21 @@ static void cn_loading_mark(SftpWin *sw, bool ok)
 /*
  * 结果符号停留：让用户看清勾/叉再进行下一步。同步等待但持续泵消息
  * （配置框、浮层都还活着），不能 Sleep 把界面冻住。
+ *
+ * cn: 分段泵并查停止标志 —— 主人要求「点停止即触发」，整块 500ms
+ * 睡下去意味着最长要等半秒才认账，手感上就是「点了没反应」。切成
+ * 30ms 一段，每段之间看一眼标志，点了立刻返回。
  */
 static void cn_loading_dwell(SftpWin *sw, int msec)
 {
-    cn_loading_pump_ms(&sw->loading, msec);
+    DWORD left = (DWORD)msec;
+
+    while (left > 0 && !cn_xfer_stop_requested()) {
+        DWORD step = left > 30 ? 30 : left;
+
+        cn_loading_pump_ms(&sw->loading, (int)step);
+        left -= step;
+    }
 }
 
 static void cn_loading_close(SftpWin *sw)
@@ -9203,6 +9230,41 @@ bool cn_busy_try_begin(void)
 void cn_busy_end(void)
 {
     cn_busy_flag = false;
+}
+
+/*
+ * cn: 「文件传输」开窗过程中的主动停止标志。
+ *
+ * 与 cn_busy_flag 同样的格局：单线程 GUI，普通 bool 就够。区别在于
+ * 这个标志的读方在 sftpxfer.c（握手与接收循环里查它），写方在
+ * config.c（点按钮时置位），所以必须通过 sftpxfer.h 的接口进出，
+ * 不能像 cn_busy 那样只在本文件里流转。
+ *
+ * 为什么不是「一旦置位就永远有效」：传输正式跑起来之后，sftp_pump
+ * 也在同一套循环里转。若标志常驻不清，正常轮询会把它读成取消，
+ * 传到一半自己停下。所以生命周期严格由 cn_xfer_stop_arm/disarm
+ * 框定，只在开窗那一段生效。
+ */
+static bool cn_xfer_stop_flag = false;
+
+void cn_xfer_stop_arm(void)
+{
+    cn_xfer_stop_flag = false;
+}
+
+void cn_xfer_stop_request(void)
+{
+    cn_xfer_stop_flag = true;
+}
+
+bool cn_xfer_stop_requested(void)
+{
+    return cn_xfer_stop_flag;
+}
+
+void cn_xfer_stop_disarm(void)
+{
+    cn_xfer_stop_flag = false;
 }
 
 /*
@@ -9423,20 +9485,46 @@ char *sftp_window_open(Conf *conf, HWND parent)
      * failmsg 最终交给调用方 sfree，本函数不再释放。
      */
     char *failmsg = NULL;
+    /*
+     * cn: 本轮打开是否被用户「停止」掐掉。
+     *
+     * 置位后整段收尾都要换成静默形态：不写状态栏、不画红叉、不定格。
+     * 判据直接问 cn_xfer_stop_requested()，不依赖下层有没有填错误文案
+     * —— 下层（sftp_xfer_open / init）只负责不把取消伪装成失败，
+     * 「取消长什么样」由界面层统一决定。
+     */
+    bool cancelled = false;
 
     sw->sx = sftp_xfer_open(conf, sw->hwnd, &errmsg);
     if (!sw->sx) {
-        cn_set_status(sw, errmsg ? errmsg : "连接远端失败。");
+        cancelled = cn_xfer_stop_requested();
+        if (!cancelled) {
+            cn_set_status(sw, errmsg ? errmsg : "连接远端失败。");
             cn_loading_mark(sw, false);
-        cn_loading_dwell(sw, 500);
-        failmsg = errmsg ? errmsg : dupstr("连接远端失败。");
+            cn_loading_dwell(sw, 500);
+            failmsg = errmsg ? errmsg : dupstr("连接远端失败。");
+        } else {
+            /*
+             * 取消时下层按约定不填文案，但别依赖这条隐性契约 ——
+             * 真填了就在这里释放，否则置 NULL 之后指针丢失即泄漏。
+             */
+            sfree(errmsg);
+        }
         errmsg = NULL;                  /* 所有权已转移，别再 sfree */
     } else if (!sftp_xfer_init(sw->sx)) {
-        const char *fxerr = fxp_error();
-        cn_set_status(sw, "SFTP 握手失败。");
+        /*
+         * cn: 握手阶段被停 —— sftp.c 那边会置 fxp_error（因为我们让
+         * sftp_recvdata 返回了 false），那文案是「取消」的副产物，
+         * 采信它就会给用户看一句莫名其妙的错误。先认停止标志。
+         */
+        cancelled = cn_xfer_stop_requested();
+        if (!cancelled) {
+            const char *fxerr = fxp_error();
+            cn_set_status(sw, "SFTP 握手失败。");
             cn_loading_mark(sw, false);
-        cn_loading_dwell(sw, 500);
-        failmsg = dupstr(fxerr ? fxerr : "SFTP 握手失败。");
+            cn_loading_dwell(sw, 500);
+            failmsg = dupstr(fxerr ? fxerr : "SFTP 握手失败。");
+        }
     } else {
         sw->remotedir = sftp_xfer_pwd(sw->sx);
         if (!sw->remotedir)
@@ -9446,6 +9534,11 @@ char *sftp_window_open(Conf *conf, HWND parent)
         /* 绿勾停一拍再显示传输窗口；配置框紧随其后关闭（config.c）。 */
         cn_loading_mark(sw, true);
         cn_loading_dwell(sw, 500);
+        /*
+         * cn: 绿勾定格这半秒里也可能被点停止 —— 主人定过语义：既然
+         * 还没开窗，就按「算了不开」处理，连已建好的连接一起收掉。
+         */
+        cancelled = cn_xfer_stop_requested();
     }
 
     /*
@@ -9456,6 +9549,27 @@ char *sftp_window_open(Conf *conf, HWND parent)
      */
     cn_loading_close(sw);
     SetCursor(LoadCursor(NULL, IDC_ARROW));
+
+    /*
+     * cn: 用户点了停止 —— 无论走到哪一段（握手失败、绿勾定格），
+     * 统一按「什么都没发生」收场：
+     *
+     *   · 不 ShowWindow，传输窗从头到尾没露过面；
+     *   · the_sftpwin 保持 NULL，is_open 返回 false；
+     *   · 已建好的连接随 DestroyWindow → dispose 一并关掉；
+     *   · 返回 NULL 且不置 cn_session_wants_xfer，配置框原样留着。
+     *
+     * 注意必须在这里清 sftp_active（dispose 里的 sftp_xfer_close 做
+     * 这件事），否则下一次点「文件传输」会撞上「已有传输连接在使用中」。
+     */
+    if (cancelled) {
+        sfree(failmsg);
+        sfree(errmsg);
+        opening = false;
+        DestroyWindow(sw->hwnd);        /* WM_DESTROY → cn_sftpwin_dispose */
+        return NULL;
+    }
+
     if (sw->remotedir == NULL) {
         /*
          * 连接或握手失败：remotedir 只在成功分支设置。传输窗不显示、

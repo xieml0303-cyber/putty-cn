@@ -189,6 +189,27 @@ void cn_busy_end(void);
 bool cn_busy_active(void);
 
 /*
+ * cn: 「文件传输」打开过程中的主动停止（2026-12-04 主人要求）。
+ *
+ * 配置框上的「文件传输」按钮在开窗期间会变成红字「停止」，再点一下
+ * 就要求中断这次连接。中断信号得从 config.c 传到 sftpwin.c/sftpxfer.c
+ * —— 它们在不同编译单元，读不到 config.c 的静态变量，所以单开一组
+ * 单向查询口，用法与 cn_busy_* 完全对称：
+ *
+ *   cn_xfer_stop_arm()         开窗前清标志（进入「可停止」窗口期）
+ *   cn_xfer_stop_request()     用户点「停止」时置位（由 config.c 调）
+ *   cn_xfer_stop_requested()   各检查点查询：true 表示用户已点停止
+ *   cn_xfer_stop_disarm()      开窗结束（成功/失败/取消）清标志
+ *
+ * 生命周期只能用 arm/disarm 界定，不能让标志常驻 —— 传输结束后的
+ * 正常轮询若读到陈旧标志，会被误判成取消。
+ */
+void cn_xfer_stop_arm(void);
+void cn_xfer_stop_request(void);
+bool cn_xfer_stop_requested(void);
+void cn_xfer_stop_disarm(void);
+
+/*
  * 没有主消息循环时用它：打开窗口并自己跑循环，窗口关掉才返回。
  * 供配置框里点「文件传输」这条独立启动路径使用。
  */

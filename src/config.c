@@ -2565,6 +2565,12 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
          * ——它是 isdefault，按文本找又会撞上 ANSI 控件取文本的老问题。
          */
         { 4, "cn_btn_ok" },
+        /*
+         * cn: 「文件传输」按钮也打标记。sftpwin.c 打开传输窗口时按这个
+         * 属性找转圈锚点 —— 操作期间按钮文案会变成「停止」，按文字找
+         * 会当场失联，转圈静默不显示（2026-12-04）。
+         */
+        { 6, "cn_btn_xfer" },
     };
     HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
     size_t k;
@@ -2583,6 +2589,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
           case 3: ctrl = ssd->logbutton; break;
           case 5: ctrl = ssd->savebutton2; break;
           case 4: ctrl = ssd->okbutton; break;
+          case 6: ctrl = ssd->xferbutton; break;
         }
         if (!ctrl)
             continue;
@@ -3248,7 +3255,18 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
          */
         if (cn_op_kind != CN_OP_NONE &&
             (ctrl == ssd->okbutton || ctrl == ssd->xferbutton)) {
-            cn_op_stop_requested = true;
+            /*
+             * cn: 两条链路各有自己的标志，按当前操作类型只置对应的那个。
+             *
+             * 不能无条件两个都置：连接侧没有 arm/disarm 这一层，若顺手
+             * 把传输标志置成 true 又没人清，下一次「文件传输」一进来
+             * 检查点就认为「已被停止」，窗口当场被判取消 —— 一个完全
+             * 不相干的残留标志把功能废掉。
+             */
+            if (cn_op_kind == CN_OP_XFER)
+                cn_xfer_stop_request();
+            else
+                cn_op_stop_requested = true;
             return;
         }
         if (ctrl == ssd->listbox) {
@@ -3462,15 +3480,54 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                 return;
             }
             {
-                char *err = sftp_window_open(conf, NULL);
+                char *err;
+                bool was_stopped;
+
+                /*
+                 * cn: 进入「操作中」—— 本按钮变红字「停止」，另一个
+                 * 置灰。与「连接」完全同一套观感（2026-12-04 主人要求）。
+                 *
+                 * 顺序要点：cn_op_begin 会改按钮文案，而 sftpwin.c 找
+                 * 转圈锚点时按属性标记认人（见 cn_find_xfer_button_child），
+                 * 与文案无关 —— 这正是那颗雷被拆掉的地方。若哪天退回
+                 * 按文字匹配，这里改文案会让锚点当场失联。
+                 */
+                cn_op_begin(dlg, ssd, CN_OP_XFER);
+                /* 打开停止标志窗口期：只在这一次开窗过程里有效。 */
+                cn_xfer_stop_arm();
+
+                err = sftp_window_open(conf, NULL);
+
+                was_stopped = cn_xfer_stop_requested();
+                cn_xfer_stop_disarm();
+                cn_op_end(dlg, ssd);
                 cn_busy_end();
+
+                if (was_stopped) {
+                    /*
+                     * 用户主动停止：静默收尾。不弹提示、不开窗、
+                     * 配置框原样留着（连接已在底层收干净）。
+                     */
+                    cn_op_stop_requested = false;
+                    sfree(err);
+                    refresh_session_buttons(ssd, dlg, conf);
+                    return;
+                }
                 if (err) {
                     /* dlg_error_msg 以 dp->hwnd（配置框）为 owner，天然可见 */
                     dlg_error_msg(dlg, err);
                     sfree(err);
+                    refresh_session_buttons(ssd, dlg, conf);
                 } else if (sftp_window_is_open()) {
                     cn_session_wants_xfer = true;
                     dlg_end(dlg, 1);
+                } else {
+                    /*
+                     * 既没错误文案、窗口也没开 —— 只会是「打开途中被停」
+                     * 这一条路（对应 sftpwin.c 的静默取消出口）。当停止
+                     * 处理，什么都不做。
+                     */
+                    refresh_session_buttons(ssd, dlg, conf);
                 }
             }
         } else if (!ssd->midsession &&
