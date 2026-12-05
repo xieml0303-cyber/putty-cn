@@ -864,6 +864,8 @@ static bool session_page_inputs_filled(Conf *conf);
 static void set_button_muted(dlgparam *dlg, dlgcontrol *ctrl, bool muted);
 static void refresh_session_buttons(struct sessionsaver_data *ssd,
                                     dlgparam *dlg, Conf *conf);
+static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
+                                    dlgparam *dlg, Conf *conf, int newproto);
 
 /* cn: 未填齐时点按钮的统一提示。 */
 #define CN_INPUT_INCOMPLETE_MSG \
@@ -1322,33 +1324,12 @@ static void config_protocols_handler(dlgcontrol *ctrl, dlgparam *dlg,
         if (newproto != curproto) {
             conf_set_int(conf, CONF_protocol, newproto);
 
-            const struct BackendVtable *cvt = backend_vt_from_proto(curproto);
-            const struct BackendVtable *nvt = backend_vt_from_proto(newproto);
-            assert(cvt);
-            assert(nvt);
             /*
-             * Iff the user hasn't changed the port from the old
-             * protocol's default, update it with the new protocol's
-             * default.
-             *
-             * (This includes a "default" of 0, implying that there is
-             * no sensible default for that protocol; in this case
-             * it's displayed as a blank.)
-             *
-             * This helps with the common case of tabbing through the
-             * controls in order and setting a non-default port before
-             * getting to the protocol; we want that non-default port
-             * to be preserved.
+             * cn: 换连接类型后不再把上一类型的表单内容带过去 ——
+             * 主机名/端口/用户名/凭据一律恢复默认值，历史列表的
+             * 选中也一并取消（2026-12-05 主人要求）。
              */
-            int port = conf_get_int(conf, CONF_port);
-            if (port == cvt->default_port)
-                conf_set_int(conf, CONF_port, nvt->default_port);
-
-            dlg_refresh(hp->host, dlg);
-            dlg_refresh(hp->port, dlg);
-
-            /* cn: 协议换了，「载入密钥」的显隐与「连接」的可用状态都要重算。 */
-            refresh_session_buttons(hp->ssd, dlg, conf);
+            cn_reset_session_inputs(hp->ssd, dlg, conf, newproto);
         }
     }
 }
@@ -2109,6 +2090,68 @@ static void cn_session_clear_field(HWND edit, void *ctx)
     }
 
     cn_session_buttons_changed(dlg, conf);
+}
+
+/*
+ * cn: 切换连接类型后，把会话页四项输入恢复默认值，并取消历史列表中
+ * 的选中行（2026-12-05 主人要求）。
+ *
+ * 默认值按目标协议定：
+ *   - SSH / Telnet：主机名空、端口取该协议默认端口、用户名空、密码空；
+ *   - 串口：串口名清空（刷新时由下拉列表自动选第一个可用串口）、
+ *           波特率 9600。
+ *
+ * 「恢复默认」是程序行为，不是用户清空：两个回填闸门都要立起来，
+ * 防止 dlg_editbox_set 发出的 EN_CHANGE 把历史过滤联动或密码清空语义
+ * 搅乱。取消选中直接发 LB_SETCURSEL(-1)，不走 select_history_entry ——
+ * 后者会把列表条目回填进表单，正好与清空相反；而且必须放在历史列表
+ * 按新主机名重建之后，否则重建会按旧选中把它复活。
+ */
+static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
+                                    dlgparam *dlg, Conf *conf, int newproto)
+{
+    cn_history_refilling = true;
+
+    if (newproto == PROT_SERIAL) {
+        conf_set_str(conf, CONF_serline, "");
+        conf_set_int(conf, CONF_serspeed, 9600);
+    } else {
+        const struct BackendVtable *nvt = backend_vt_from_proto(newproto);
+        conf_set_str(conf, CONF_host, "");
+        conf_set_int(conf, CONF_port, nvt ? nvt->default_port : 0);
+        /* 串口名也清掉，免得下次切到串口时把上一条会话的串口带回来。 */
+        conf_set_str(conf, CONF_serline, "");
+    }
+    conf_set_str(conf, CONF_username, "");
+
+    /* 密码不在 Conf 里，存在 cmdline 槽位：清槽位 + 清显示。 */
+    cn_passbox_refilling = true;
+    if (ssd->passbox)
+        dlg_editbox_set(ssd->passbox, dlg, "");
+    cn_passbox_refilling = false;
+    cmdline_set_password(NULL);
+
+    cn_history_refilling = false;
+
+    /* 让三组控件按新的 Conf 重读一次（串口下拉也在这里重灌）。 */
+    if (ssd->hostbox)
+        dlg_refresh(ssd->hostbox, dlg);
+    if (ssd->portbox)
+        dlg_refresh(ssd->portbox, dlg);
+    if (ssd->userbox)
+        dlg_refresh(ssd->userbox, dlg);
+
+    /* 主机名已空：重建历史列表（清空过滤），再把选中行取消。 */
+    cn_filter_history_from_host(dlg, conf);
+    {
+        int listid = ssd->listbox
+            ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
+        if (listid >= 0 && dlg_get_platform_window(dlg))
+            SendDlgItemMessage((HWND)dlg_get_platform_window(dlg),
+                               listid + 1, LB_SETCURSEL, (WPARAM)-1, 0);
+    }
+
+    refresh_session_buttons(ssd, dlg, conf);
 }
 
 /*
