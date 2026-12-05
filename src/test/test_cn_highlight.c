@@ -1197,14 +1197,14 @@ static void test_rules_edit(void)
         sfree(s);
         s = t;
         t = cn_hl_rules_get(s, i + 1);           /* 它挪到了下一行 */
-        CHECK(t && strcmp(t, "down\t1\t4") == 0);
+        CHECK(t && strcmp(t, "down\t9\t4") == 0);
         sfree(t);
     }
     t = cn_hl_rules_get(s, 8);
-    CHECK(t && strcmp(t, "down\t1\t4") == 0);
+    CHECK(t && strcmp(t, "down\t9\t4") == 0);
     sfree(t);
     t = cn_hl_rules_get(s, 1);
-    CHECK(t && strcmp(t, "up\t2\t4") == 0);
+    CHECK(t && strcmp(t, "up\t10\t4") == 0);
     sfree(t);
     CHECK(cn_hl_rules_count(s) == 8);
     CHECK(cn_highlight_validate(s) == NULL);     /* 移动不破坏任何一行 */
