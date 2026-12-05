@@ -486,6 +486,7 @@ static void test_default_rules(void)
     static const char r3[] = "GigabitEthernet0/0/1 down";
     static const char r4[] = "shutdown";
     static const char r5[] = "up(s)";
+    static const char r6[] = "interface Vlanif10";
     cn_hl_hit hit[128];
     struct hitmap m;
     cn_highlight *hl;
@@ -546,11 +547,24 @@ static void test_default_rules(void)
     map_span(&m, r5, "up", 0, 2);
     map_check(&m, "default: up(s)", hit);
 
+    /* interface 与接口名连成一段，同属第 8 条 */
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r6, (int)strlen(r6), hit);
+    map_init(&m, r6);
+#ifdef CN_HIGHLIGHT_PCRE2
+    map_span(&m, r6, "interface Vlanif10", 0, 8);
+#endif
+    map_check(&m, "default: interface line", hit);
+#ifdef CN_HIGHLIGHT_PCRE2
+    CHECK(hit[0] == 8 && hit[(int)strlen(r6) - 1] == 8);
+#endif
+
     /*
      * 颜色取粗体色档（8-15），并且每条都带加粗。cn9.0.074 之前取普通
-     * 色档，在深色背景上偏暗；cn9.0.075 之前不加粗。历史文本留在
-     * CN_HL_DEFAULT_RULES_V073、CN_HL_DEFAULT_RULES_V074 里，只作加载
-     * 配置时的迁移依据（settings.c）。各版本的匹配内容必须逐行相同。
+     * 色档，在深色背景上偏暗；cn9.0.075 之前不加粗。cn9.0.076 起接口
+     * 规则连前面的 interface 一起匹配。历史文本留在
+     * CN_HL_DEFAULT_RULES_V073 / V074 / V075 里，只作加载配置时的迁移
+     * 依据（settings.c）。V075 与更早版本的匹配内容逐行相同。
      */
     CHECK(cn_highlight_colour(hl, 1) == 9);
     CHECK(cn_highlight_flags(hl, 1) == (4 | CN_HL_F_BOLD));
@@ -573,8 +587,14 @@ static void test_default_rules(void)
         CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V074) != 0);
         CHECK(strcmp(CN_HL_DEFAULT_RULES_V074,
                      CN_HL_DEFAULT_RULES_V073) != 0);
+        CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V075) == NULL);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V075) == 8);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V075) != 0);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES_V075,
+                     CN_HL_DEFAULT_RULES_V074) != 0);
+        /* V075 与 V073 相比：匹配内容相同，只多一个加粗位 */
         for (i = 0; i < 8; i++) {
-            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V075, i + 1);
             char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V073, i + 1);
             char *pa, *pb;
             int ca, cb, fa, fb;
@@ -595,9 +615,9 @@ static void test_default_rules(void)
             sfree(b);
         }
 
-        /* 与 cn9.0.074 相比只多了加粗位：颜色相同，标志位多一个 8 */
+        /* V075 与 cn9.0.074 相比只多了加粗位：颜色相同，标志位多一个 8 */
         for (i = 0; i < 8; i++) {
-            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V075, i + 1);
             char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V074, i + 1);
             char *pa, *pb;
             int ca, cb, fa, fb;
@@ -608,6 +628,33 @@ static void test_default_rules(void)
             CHECK(ca == cb);
             CHECK(fa == (fb | CN_HL_F_BOLD));
             CHECK((fa & CN_HL_F_BOLD) != 0);
+            sfree(pa);
+            sfree(pb);
+            sfree(a);
+            sfree(b);
+        }
+
+        /*
+         * 当前版本与 V075 相比：颜色、标志位全同。前 7 条匹配内容相同，
+         * 第 8 条（接口规则）多了可选的 interface 前缀。
+         */
+        for (i = 0; i < 8; i++) {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V075, i + 1);
+            char *pa, *pb;
+            int ca, cb, fa, fb;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(ca == cb);
+            CHECK(fa == fb);
+            if (i == 7) {
+                CHECK(strcmp(pa, pb) != 0);
+                CHECK(strstr(pa, "interface") != NULL);
+                CHECK(strstr(pb, "interface") == NULL);
+            } else {
+                CHECK(strcmp(pa, pb) == 0);
+            }
             sfree(pa);
             sfree(pb);
             sfree(a);

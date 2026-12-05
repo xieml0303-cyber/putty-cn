@@ -54,7 +54,7 @@
     "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
     "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
     "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
-    "(?<![A-Za-z0-9_])(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t9\n"
+    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t9\n"
 
 /*
  * cn: 历史版本的默认规则，只作加载配置时的迁移依据。会话保存时全部
@@ -66,7 +66,18 @@
  *
  * V073（cn9.0.073）：颜色取普通色档，不加粗。
  * V074（cn9.0.074）：颜色取粗体色档，不加粗；MAC 地址改用粗体青。
+ * V075（cn9.0.075）：颜色取粗体色档并全部加粗；接口规则不含 interface。
  */
+#define CN_HL_DEFAULT_RULES_V075                                          \
+    "down\t9\t12\n"                                                        \
+    "up\t10\t12\n"                                                          \
+    "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t9\n" \
+    "(?<![A-Za-z0-9_])(?:unassigned|warnings?|warn|degraded|standby|discarded|disabled)(?![A-Za-z0-9_])\t11\t9\n" \
+    "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
+    "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
+    "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
+    "(?<![A-Za-z0-9_])(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t9\n"
+
 #define CN_HL_DEFAULT_RULES_V074                                          \
     "down\t9\t4\n"                                                        \
     "up\t10\t4\n"                                                          \
