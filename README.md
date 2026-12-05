@@ -1,10 +1,10 @@
-# PuTTY 0.85-cn8.1 中文版（Windows 64 位）
+# PuTTY 中文版 cn9.0.078（Windows 64 位）
 
 基于 [larryli/PuTTY](https://github.com/larryli/PuTTY)（原 Google Code `puttycn` 项目）的中文翻译源码，使用 MSYS2 + MinGW-w64 + CMake 在本地编译生成 `putty.exe`。
 
 > 本构建只交付 `putty.exe` 本体（含内置 SFTP 双栏文件传输）。上游的 `puttygen.exe`、`plink.exe`、`pscp.exe`、`psftp.exe`、`pageant.exe`、`puttytel.exe` 已从构建中移除 —— 它们在本汉化分支中从未随 `putty.exe` 同步维护。
 
-在汉化基线之上，本仓库针对国内网络设备运维场景做了界面与交互改造：默认 SSH 连接（主机名留空、端口 22）、「保存」不携带连接目标、串口一键切换且串口线自动匹配本机真实端口、会话页历史连接记录与目录分组（支持条目内就地改名）、配置页标题样式统一等。
+在汉化基线之上，本仓库针对国内网络设备运维场景做了界面与交互改造：默认 SSH 连接（主机名留空、端口 22）、「保存」不携带连接目标、串口一键切换且串口线自动匹配本机真实端口、会话页历史连接记录与目录分组（支持条目内就地改名）、配置页标题样式统一、终端语法高亮等。
 
 > 这不是 PuTTY 官方构建，与 Simon Tatham 及 PuTTY 官方项目无关。官方 PuTTY 从未提供中文界面。
 
@@ -30,7 +30,7 @@
 | `storage.h`、`dialog.h`、`windows/platform.h` | 新增串口枚举、信息弹窗、只读编辑框等接口声明 |
 | `unix/storage.c`、`unix/dialog.c` | 对应接口的非 Windows 实现 |
 | `conf.h`、`be_list.c` | 默认连接方式 SSH（主机名留空、端口 22），「保存」不携带连接目标；串口参数按华为、华三网络设备 Console 口的标准预置（9600、8 数据位、1 停止位、无校验、无流控）；串口线默认留空，由界面按本机端口自动匹配 |
-| `version.h`、`LATEST.VER` | 版本号递增为 0.85-cn8.1（`TEXTVER`、`SSHVER`、`BINARY_VERSION` 同步） |
+| `version.h` | 版本号体系为 `cn9.0.NNN`（当前 `cn9.0.078`，`TEXTVER`、`SSHVER`、`BINARY_VERSION` 同步）；配置窗口标题显示版本号 |
 | `windows/sftpwin.c` | 文件传输窗口整体改造：远端面板移至左侧、列头居中与内容右对齐（header 子类自绘）、列宽按内容实测、文件操作迁入右键菜单、传输按钮随选中启用、目录递归传输、拖放上传、同名覆盖三按钮提示、危险按钮悬停高光 |
 | `windows/cn-toast.c`、`windows/cn-toast.h` | 抽取的公共 Toast 轻提示模块（分层窗口 + 自绘圆角 + 滑入/停留/淡出），供会话窗口与文件传输窗口共用 |
 | `windows/window.c`、`windows/win-gui-seat.h` | 「会话」菜单新增「重启会话」（离线可点，用于重连）；新增顶级「日志」菜单，含「开始记录日志」「停止记录日志」，操作后弹 Toast 反馈 |
@@ -47,6 +47,7 @@
 | `cmdline.c`、`config.c`、`telnet.c` | Telnet 自动登录：Telnet 后端嗅探 `login:`、`Password:`、`用户名：` 等提示并用会话里的凭据自动应答（用户名与密码各只应答一次，避免密码错误时反复重试导致锁号）；`-pw`、`-pwfile` 的适用范围从仅 SSH 放开到 SSH 与 Telnet |
 | `storage.h`、`windows/storage.c`、`unix/storage.c` | 历史连接记录新增密码字段（`RecentHosts` 下的 `N.password`），经 Windows DPAPI 加密后以 `dpapi1:` + Base64 形式存储，**不会明文落盘**；换用户或换机器导致解不开时按无密码处理，需在配置框重填 |
 | `config.c`、`dialog.h`、`windows/controls.c`、`unix/dialog.c` | 密码框右侧新增「显/隐」切换按钮（`dlg_editbox_set_plain()`），切明文时保存原掩码字符、恢复时原样塞回，不重建控件、不丢文本与光标 |
+| `terminal/cn-highlight.c`、`terminal/cn-highlight.h`、`terminal/terminal.c`、`config.c`、`settings.c`、`conf.h`、`windows/cn-moba-palette.c` | 终端语法高亮：按关键词或 PCRE2 正则给屏幕文本着色。新增「窗口/高亮」配置面板（规则增删改、上下移、恢复默认、18 色下拉）、总开关与备用屏幕开关；「窗口/颜色」新增「从 MobaXterm 导入」按钮，可整套替换 22 项调色板。默认 11 条规则，旧默认规则在加载时自动迁移，用户改过的规则不动 |
 
 ## 下载与运行（免安装）
 
@@ -56,11 +57,11 @@
 
 > 每次构建都会嵌入新的构建时间戳，哈希必然变化，故不在 README 中固定；请以对应 Release 页面公布的 SHA256 为准。
 
-下表为 0.85-cn8.1 构建产物的基准值，可用于核对自行构建或下载的文件：
+下表为 cn9.0.078 构建产物的基准值，可用于核对自行构建或下载的文件：
 
 | 文件 | 用途 | 大小（字节） | SHA256 |
 |------|------|-------------|--------|
-| `putty.exe` | 图形界面终端（SSH / Telnet / 串口 / SFTP 双栏） | 3,033,465 | `aa3e4a8fd0e4f765e45a189fd391380c4b4a4857cec9334cb553c02349c7b7f6` |
+| `putty.exe` | 图形界面终端（SSH / Telnet / 串口 / SFTP 双栏） | 3,785,001 | `744985a9d3bd0865ca2d1158a5d786e079ac0d2cdf82eec6e828943f319cf0c3` |
 
 - 仅依赖系统 DLL（ADVAPI32、COMCTL32、GDI32、IMM32、KERNEL32、SHELL32、USER32、comdlg32、msvcrt、ole32），无需 MinGW 运行库。
 - `putty.exe` 启动后窗口标题为「PuTTY 配置」（英文版为 "PuTTY Configuration"）。
@@ -87,6 +88,17 @@
 - 点击输入框任意位置即可展开列表，不必精确点右侧箭头。
 
 需要 SSH 时点选「SSH」单选按钮，原「主机名称」输入框恢复为可编辑状态。
+
+## 终端语法高亮
+
+终端可按规则给屏幕文本着色，适合快速辨认网络设备回显里的状态、地址与接口名。开关默认开启，可在「窗口 → 高亮」里关闭。
+
+- **规则格式**：每行一条，三个字段用制表符分隔 —— `匹配内容`、`颜色索引`、`标志位`。标志位相加：1 正则、2 区分大小写、4 整词、8 加粗、16 下划线。正则按 PCRE2 语法，默认不区分大小写。
+- **默认规则（11 条）**：`down` 亮红、`up` 亮绿、错误/失败类亮红、警告类亮黄、正常/成功类亮绿、IPv4 地址亮紫、MAC 地址亮青、接口名与 `interface` 连写为浅蓝、`Info:` 与 `description` 浅青、配置分隔符 `#` 中灰。
+- **配置面板**：「窗口 → 高亮」列出全部规则，支持添加、修改、删除、上移、下移与恢复默认；颜色下拉含默认前景/背景与 16 个 ANSI 色，规则使用扩展色时显示为「第 N 号」。
+- **导入配色**：「窗口 → 颜色」新增「从 MobaXterm 导入」，读取 `MobaXterm.ini` 的 `[Colors]` 段并替换本会话的 22 项调色板。
+- **规则优先级**：从上到下匹配，先命中者生效；关键词默认整词匹配，前后不能是英文字母、数字或下划线。
+- **旧规则迁移**：会话里保存的规则若与历史版本的默认规则逐字相同，加载时自动换成当前默认规则；用户自己改过的规则不受影响。
 
 ## 保存配置
 
@@ -151,7 +163,7 @@ PuTTY 不会自动保存设置。改完参数后需要点窗口右下角的「�
 
 本仓库自带 GitHub Actions CI（`.github/workflows/ci.yml`），在 `windows-latest` 上用 MSYS2 + MinGW-w64 编译并运行 `ctest`。当前状态：
 
-- `ctest` **9/9 全部通过**；
+- `ctest` **11/11 全部通过**（含 `test_cn_highlight` 语法高亮匹配器与 `test_cn_moba_palette` 配色读取）；
 - 文件传输窗口自检 207 项全通过、0 失败。
 
 此前 `test_cert_expr` 与 `test_terminal` 长期红灯，原因分别是「断言写死了英文报错、而本分支已汉化」与「用例假设远端可改标题、而本分支默认禁用」。两处均已修正，改动只涉及测试代码，不影响 `putty.exe` 行为。
@@ -163,6 +175,8 @@ PuTTY 不会自动保存设置。改完参数后需要点窗口右下角的「�
 3. **只认 PuTTY 原生 `.ppk` 私钥**。OpenSSH 新格式与旧 PEM 格式均无法加载；可用 `workspace/tests/gen-ppk.js` 生成 ed25519 PPK v3，或用官方 PuTTYgen 导入转换后指向该文件。
 4. **串口下拉框只读**，只能从本机枚举到的端口中选择，不能手输 `\\.\COM10` 这类设备路径；本机没有任何串口时列表为空。Unix 版不受影响。
 5. **只提供 `putty.exe`**。`puttygen`、`plink`、`pscp`、`psftp`、`pageant`、`puttytel` 已从构建中移除。如需这些程序，可用官方 PuTTY 0.85 对应版本，或按上方构建说明把 CMake 里的对应目标加回来自行编译（源码仍在树上）。
+6. **语法高亮只改前景色**。命中的格子只替换前景色并可选加粗/下划线，不改背景色；远端用 24 位真彩输出的文本不着色。
+7. **高亮按物理行匹配**。自动折行处被切断的词匹配不到；规则上限 255 条。
 
 ## 自行构建
 
@@ -202,6 +216,7 @@ powershell -File test-putty.ps1   # 终端 B：运行四项测试
 - 0.85-cn8 发布：`workspace/reports/2026-11-13-发布v0.85-cn8到GitHub.md`
 - 配置界面三项缺陷修复与密码框改造：`workspace/reports/2026-11-13-配置界面三项缺陷修复与密码框改造.md`
 - 0.85-cn8.1 版本号递增与安装包重打：`workspace/reports/2026-11-13-cn8.1版本号递增与安装包重打.md`
+- 终端语法高亮可行性评估与实施记录：`reports/终端语法高亮可行性评估报告.md`
 
 ## 许可证
 
