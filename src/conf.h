@@ -1242,7 +1242,8 @@ CONF_OPTION(vtmode,
 )
 CONF_OPTION(line_codepage,
     VALUE_TYPE(STR),
-    DEFAULT_STR(""),
+    /* cn: 默认显式 UTF-8，与默认设置会话当前值一致。 */
+    DEFAULT_STR("UTF-8"),
     SAVE_KEYWORD("LineCodePage"),
 )
 CONF_OPTION(cjk_ambig_wide,

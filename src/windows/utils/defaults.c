@@ -29,8 +29,11 @@ Filename *platform_default_filename(const char *name)
 
 char *platform_default_s(const char *name)
 {
-    if (!strcmp(name, "SerialLine"))
-        return dupstr("COM3");
+    /*
+     * cn: SerialLine 不设平台默认值，保持空串。配置框发现空串时会
+     * 自动选中本机第一个真实串口，即「自动匹配」。
+     */
+    (void)name;
     return NULL;
 }
 
