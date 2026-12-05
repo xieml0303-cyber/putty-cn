@@ -811,7 +811,7 @@ void test_simple(void)
                         FORCE_ON, 0, FORCE_OFF, 1, AUTO, 2, -1);
     test_int_translated(CONF_localedit, "LocalEdit", AUTO,
                         FORCE_ON, 0, FORCE_OFF, 1, AUTO, 2, -1);
-    test_bool_simple(CONF_alwaysontop, "AlwaysOnTop", false);
+    test_bool_simple(CONF_alwaysontop, "AlwaysOnTop", true);
     test_bool_simple(CONF_fullscreenonaltenter, "FullScreenOnAltEnter", false);
     test_bool_simple(CONF_scroll_on_key, "ScrollOnKey", false);
     test_bool_simple(CONF_scroll_on_disp, "ScrollOnDisp", true);
@@ -824,10 +824,10 @@ void test_simple(void)
     test_bool_simple(CONF_dec_om, "DECOriginMode", false);
     test_bool_simple(CONF_wrap_mode, "AutoWrapMode", true);
     test_bool_simple(CONF_lfhascr, "LFImpliesCR", false);
-    test_int_translated(CONF_cursor_type, "CurType", CURSOR_BLOCK,
+    test_int_translated(CONF_cursor_type, "CurType", CURSOR_UNDERLINE,
                         CURSOR_BLOCK, 0, CURSOR_UNDERLINE, 1,
                         CURSOR_VERTICAL_LINE, 2, -1);
-    test_bool_simple(CONF_blink_cur, "BlinkCur", false);
+    test_bool_simple(CONF_blink_cur, "BlinkCur", true);
     test_int_translated(CONF_beep, "Beep", 1,
                         BELL_DISABLED, 0, BELL_DEFAULT, 1, BELL_VISUAL, 2,
                         BELL_WAVEFILE, 3, BELL_PCSPEAKER, 4, -1);
@@ -847,7 +847,7 @@ void test_simple(void)
     test_int_simple(CONF_width, "TermWidth", 80);
     test_int_simple(CONF_height, "TermHeight", 24);
     test_font_simple(CONF_font, "Font");
-    test_int_translated(CONF_font_quality, "FontQuality", FQ_DEFAULT,
+    test_int_translated(CONF_font_quality, "FontQuality", FQ_ANTIALIASED,
                         FQ_DEFAULT, 0, FQ_ANTIALIASED, 1, FQ_NONANTIALIASED, 2,
                         FQ_CLEARTYPE, 3, -1);
     test_bool_simple(CONF_font_varpitch, "FontVarPitch", false);
@@ -891,7 +891,7 @@ void test_simple(void)
                         VT_POORMAN, 3,
                         VT_UNICODE, 4,
                         -1);
-    test_str_simple(CONF_line_codepage, "LineCodePage", "");
+    test_str_simple(CONF_line_codepage, "LineCodePage", "UTF-8");
     test_bool_simple(CONF_cjk_ambig_wide, "CJKAmbigWide", false);
     test_bool_simple(CONF_utf8_override, "UTF8Override", true);
     test_bool_simple(CONF_xlat_capslockcyr, "CapsLockCyr", false);
@@ -915,7 +915,7 @@ void test_simple(void)
     test_int_simple(CONF_shadowboldoffset, "ShadowBoldOffset", 1);
     test_bool_simple(CONF_crhaslf, "CRImpliesLF", false);
     test_str_simple(CONF_winclass, "WindowClass", "");
-    test_int_translated(CONF_close_on_exit, "CloseOnExit", AUTO,
+    test_int_translated(CONF_close_on_exit, "CloseOnExit", FORCE_OFF,
                         FORCE_OFF, 0, AUTO, 1, FORCE_ON, 2, -1);
     test_int_translated(CONF_proxy_dns, "ProxyDNS", AUTO,
                         FORCE_OFF, 0, AUTO, 1, FORCE_ON, 2, -1);
@@ -1308,7 +1308,7 @@ void test_changelist(void)
     check_changelist("serparity_mark", cl_serparity_mark,
                      "【校验位】 无 → 始终为 1\r\n");
     check_changelist("cursor_type", cl_cursor,
-                     "【光标显示】 显示块 → 垂直线\r\n");
+                     "【光标显示】 下划线 → 垂直线\r\n");
     check_changelist("vtmode", cl_vtmode,
                      "【线条绘制字符处理】 使用 Unicode 线条绘制码位"
                      " → 简单线条绘制（+、- 和 |）\r\n");
