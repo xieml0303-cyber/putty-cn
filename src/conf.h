@@ -156,7 +156,8 @@ CONF_OPTION(addressfamily,
 )
 CONF_OPTION(close_on_exit,
     VALUE_TYPE(INT),
-    DEFAULT_INT(AUTO),
+    /* cn: 默认「从不关闭」，与配置框确定时强制 FORCE_OFF 的行为一致。 */
+    DEFAULT_INT(FORCE_OFF),
     SAVE_KEYWORD("CloseOnExit"),
     STORAGE_ENUM(off_auto_on),
 )
@@ -810,7 +811,8 @@ CONF_OPTION(localedit,
 )
 CONF_OPTION(alwaysontop,
     VALUE_TYPE(BOOL),
-    DEFAULT_BOOL(false),
+    /* cn: 默认窗口置顶。 */
+    DEFAULT_BOOL(true),
     SAVE_KEYWORD("AlwaysOnTop"),
 )
 CONF_OPTION(fullscreenonaltenter,
@@ -879,13 +881,15 @@ CONF_OPTION(lfhascr,
 )
 CONF_OPTION(cursor_type,
     VALUE_TYPE(INT),
-    DEFAULT_INT(0),
+    /* cn: 默认下划线光标。 */
+    DEFAULT_INT(CURSOR_UNDERLINE),
     SAVE_KEYWORD("CurType"),
     STORAGE_ENUM(cursor_type),
 )
 CONF_OPTION(blink_cur,
     VALUE_TYPE(BOOL),
-    DEFAULT_BOOL(false),
+    /* cn: 默认光标闪烁。 */
+    DEFAULT_BOOL(true),
     SAVE_KEYWORD("BlinkCur"),
 )
 CONF_OPTION(beep,
@@ -983,7 +987,8 @@ CONF_OPTION(font,
 )
 CONF_OPTION(font_quality,
     VALUE_TYPE(INT),
-    DEFAULT_INT(FQ_DEFAULT),
+    /* cn: 默认强制抗锯齿。 */
+    DEFAULT_INT(FQ_ANTIALIASED),
     SAVE_KEYWORD("FontQuality"),
     STORAGE_ENUM(font_quality),
 )
