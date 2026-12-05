@@ -2186,33 +2186,26 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
     if (ssd->passbox && ssd->portbox) {
         int pw = dlg_get_ctrl_width(dlg, ssd->passbox);
         int pl = dlg_get_ctrl_left(dlg, ssd->passbox);
-        int limit = -1;
+        int pr = dlg_get_ctrl_left(dlg, ssd->portbox);
+        int pwid = dlg_get_ctrl_width(dlg, ssd->portbox);
 
         /*
-         * cn: 密码框最多能长到哪。
+         * cn: 延伸的右边界永远取「端口框右端」——它和主机名框是同一组
+         * 的两列，合起来占满整行，右端就是本页输入区的自然右界，凭据
+         * 框拉到那里正好与上方两框右端对齐。
          *
-         * 右邻现在是「密钥」按钮（仅 SSH 显示），硬边界取它的左沿留
-         * 4px 呼吸 —— 越过就把按钮盖住了。密钥隐藏时（Telnet / 串口）
-         * 退回端口框右端：它和主机名框是同一组的两列，合起来占满整
-         * 行，右端就是本页输入区的自然右界。
+         * 别改用「密钥」按钮左沿当边界：密钥只在 SSH 下显示，而拉宽
+         * 恰恰只发生在非 SSH 下。若在 SSH 下把密钥左沿记成边界，切到
+         * 串口后凭据框只长到密钥原来的位置就停住，右边空出一截 ——
+         * 这就是「切串口密码框不延长」的回归，务必保持这里用端口框
+         * 右端。
          */
-        if (ssh && ssd->loadkeybutton) {
-            int kl = dlg_get_ctrl_left(dlg, ssd->loadkeybutton);
-            if (kl > 0)
-                limit = kl - 4;
-        }
-        if (limit <= 0) {
-            int pr = dlg_get_ctrl_left(dlg, ssd->portbox);
-            int pwid = dlg_get_ctrl_width(dlg, ssd->portbox);
-            if (pr >= 0 && pwid > 0)
-                limit = pr + pwid;
-        }
-
         if (ssd->passbox_base_width <= 0 && pw > 0 && pl >= 0) {
             ssd->passbox_base_width = pw;
             ssd->passbox_left = pl;
-            ssd->passbox_max_right = limit;
         }
+        if (pr >= 0 && pwid > 0)
+            ssd->passbox_max_right = pr + pwid;
 
         {
             int width = ssd->passbox_base_width;
