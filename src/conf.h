@@ -39,11 +39,14 @@
  * 都生效）。预置的正则规则用「前后不是字母数字」的写法代替 \b 作
  * 边界，这样紧贴汉字的关键词也能命中。
  * 预置规则的颜色取粗体色（8-15），这是调色板 16 色里最亮的一档；并且
- * 一律带「加粗」，笔画更粗，深色背景上更显眼。只选色号、不改调色板
- * 的话，颜色到这里已经到顶：要颜色本身更亮，只能在「窗口/颜色」里把
- * 对应的粗体色调亮，那会让颜色更浅。PuTTY 默认调色板的普通色在深色
- * 背景上偏暗（普通蓝的亮度约为粗体蓝的五分之一），cn9.0.073 及更早
- * 用的是普通色，实测在黑底上看不清。
+ * 一律带「加粗」，笔画更粗，深色背景上更显眼。唯一例外是接口名规则：
+ * 粗体蓝（12）本身偏暗，在纯黑背景上对比度只有 4.13，达不到 WCAG 的
+ * 4.5，故改用扩展色 105（135,135,255），对比度 6.94。扩展色由终端
+ * 按 xterm 色立方生成，不随会话调色板变化。
+ * 只选色号、不改调色板的话，粗体档就是上限：要颜色本身更亮，只能在
+ * 「窗口/颜色」里把对应的粗体色调亮，那会让颜色更浅。PuTTY 默认调色板
+ * 的普通色在深色背景上偏暗（普通蓝的亮度约为粗体蓝的五分之一），
+ * cn9.0.073 及更早用的是普通色，实测在黑底上看不清。
  * 解析与匹配见 terminal/cn-highlight.c，界面见 config.c 的「窗口/高亮」。
  */
 #define CN_HL_DEFAULT_RULES                                               \
@@ -54,7 +57,7 @@
     "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
     "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
     "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
-    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t9\n"
+    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t105\t9\n"
 
 /*
  * cn: 历史版本的默认规则，只作加载配置时的迁移依据。会话保存时全部
@@ -67,7 +70,18 @@
  * V073（cn9.0.073）：颜色取普通色档，不加粗。
  * V074（cn9.0.074）：颜色取粗体色档，不加粗；MAC 地址改用粗体青。
  * V075（cn9.0.075）：颜色取粗体色档并全部加粗；接口规则不含 interface。
+ * V076（cn9.0.076）：接口规则连 interface 一起匹配，颜色仍为粗体蓝 12。
  */
+#define CN_HL_DEFAULT_RULES_V076                                          \
+    "down\t9\t12\n"                                                        \
+    "up\t10\t12\n"                                                          \
+    "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t9\n" \
+    "(?<![A-Za-z0-9_])(?:unassigned|warnings?|warn|degraded|standby|discarded|disabled)(?![A-Za-z0-9_])\t11\t9\n" \
+    "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
+    "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
+    "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
+    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t9\n"
+
 #define CN_HL_DEFAULT_RULES_V075                                          \
     "down\t9\t12\n"                                                        \
     "up\t10\t12\n"                                                          \

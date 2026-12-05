@@ -562,9 +562,10 @@ static void test_default_rules(void)
     /*
      * 颜色取粗体色档（8-15），并且每条都带加粗。cn9.0.074 之前取普通
      * 色档，在深色背景上偏暗；cn9.0.075 之前不加粗。cn9.0.076 起接口
-     * 规则连前面的 interface 一起匹配。历史文本留在
-     * CN_HL_DEFAULT_RULES_V073 / V074 / V075 里，只作加载配置时的迁移
-     * 依据（settings.c）。V075 与更早版本的匹配内容逐行相同。
+     * 规则连前面的 interface 一起匹配；cn9.0.077 起接口名改用扩展色
+     * 105（比粗体蓝 12 亮一档）。历史文本留在
+     * CN_HL_DEFAULT_RULES_V073 / V074 / V075 / V076 里，只作加载配置时
+     * 的迁移依据（settings.c）。V075 与更早版本的匹配内容逐行相同。
      */
     CHECK(cn_highlight_colour(hl, 1) == 9);
     CHECK(cn_highlight_flags(hl, 1) == (4 | CN_HL_F_BOLD));
@@ -575,7 +576,8 @@ static void test_default_rules(void)
 #endif
     {
         static const int oldc[8] = { 1, 2, 9, 3, 10, 5, 13, 4 };
-        static const int newc[8] = { 9, 10, 9, 11, 10, 13, 14, 12 };
+        static const int v075c[8] = { 9, 10, 9, 11, 10, 13, 14, 12 };
+        static const int curc[8] = { 9, 10, 9, 11, 10, 13, 14, 105 };
         int i;
 
         CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V073) == NULL);
@@ -592,6 +594,11 @@ static void test_default_rules(void)
         CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V075) != 0);
         CHECK(strcmp(CN_HL_DEFAULT_RULES_V075,
                      CN_HL_DEFAULT_RULES_V074) != 0);
+        CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V076) == NULL);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V076) == 8);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V076) != 0);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES_V076,
+                     CN_HL_DEFAULT_RULES_V075) != 0);
         /* V075 与 V073 相比：匹配内容相同，只多一个加粗位 */
         for (i = 0; i < 8; i++) {
             char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V075, i + 1);
@@ -603,10 +610,10 @@ static void test_default_rules(void)
             CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
             CHECK(strcmp(pa, pb) == 0);
             CHECK(fa == (fb | CN_HL_F_BOLD));
-            CHECK(ca == newc[i]);
+            CHECK(ca == v075c[i]);
             CHECK(cb == oldc[i]);
 #ifdef CN_HIGHLIGHT_PCRE2
-            CHECK(cn_highlight_colour(hl, i + 1) == newc[i]);
+            CHECK(cn_highlight_colour(hl, i + 1) == curc[i]);
             CHECK(cn_highlight_flags(hl, i + 1) == fa);
 #endif
             sfree(pa);
@@ -635,11 +642,11 @@ static void test_default_rules(void)
         }
 
         /*
-         * 当前版本与 V075 相比：颜色、标志位全同。前 7 条匹配内容相同，
+         * V076 与 V075 相比：颜色、标志位全同。前 7 条匹配内容相同，
          * 第 8 条（接口规则）多了可选的 interface 前缀。
          */
         for (i = 0; i < 8; i++) {
-            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V076, i + 1);
             char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V075, i + 1);
             char *pa, *pb;
             int ca, cb, fa, fb;
@@ -655,6 +662,32 @@ static void test_default_rules(void)
             } else {
                 CHECK(strcmp(pa, pb) == 0);
             }
+            sfree(pa);
+            sfree(pb);
+            sfree(a);
+            sfree(b);
+        }
+
+        /*
+         * 当前版本与 V076 相比：匹配内容、标志位全同，只有第 8 条
+         * （接口名）的颜色从粗体蓝 12 换成扩展色 105。
+         */
+        for (i = 0; i < 8; i++) {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V076, i + 1);
+            char *pa, *pb;
+            int ca, cb, fa, fb;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(strcmp(pa, pb) == 0);
+            CHECK(fa == fb);
+            CHECK(ca == curc[i]);
+            CHECK(cb == v075c[i]);
+            if (i == 7)
+                CHECK(ca != cb);
+            else
+                CHECK(ca == cb);
             sfree(pa);
             sfree(pb);
             sfree(a);
