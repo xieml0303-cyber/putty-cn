@@ -6006,16 +6006,20 @@ void setup_config_box(struct controlbox *b, bool midsession,
     ctrl_checkbox(s, "在全屏程序（备用屏幕）中也启用(F)", 'f',
                   HELPCTX(no_help), conf_checkbox_handler,
                   I(CONF_hl_alt_screen));
-    ctrl_text(s, "规则每行一条，从上到下依次匹配，先命中的优先。关键词默认"
-              "整词匹配，命中内容的前后不能是英文字母、数字或下划线；"
-              "正则按 PCRE2 语法书写，默认不区分大小写。",
+    /*
+     * cn: 说明文字压成两行以内，列表高度也收一档 —— 这一页控件本来就
+     * 多，原来三行说明 + 5 行列表把底部两行按钮挤到全局按钮行上，
+     * 文字互相压住（2026-12-05 主人截图反馈）。
+     */
+    ctrl_text(s, "每行一条，自上而下匹配，先命中优先；关键词整词匹配；"
+              "正则按 PCRE2 语法，默认不分大小写",
               HELPCTX(no_help));
 
     s = ctrl_getset(b, "窗口/高亮", "rules", "高亮规则");
     struct hl_data *hd = (struct hl_data *)ctrl_alloc(b, sizeof(*hd));
     hd->listbox = ctrl_listbox(s, "规则(L)：", 'l',
                                HELPCTX(no_help), hl_handler, P(hd));
-    hd->listbox->listbox.height = 5;
+    hd->listbox->listbox.height = 4;
     hd->listbox->listbox.ncols = 3;
     hd->listbox->listbox.percentages = snewn(3, int);
     hd->listbox->listbox.percentages[0] = 45;
