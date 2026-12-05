@@ -38,11 +38,14 @@
  * 不能是英文字母、数字或下划线（与是否勾选「正则」无关，对两种规则
  * 都生效）。预置的正则规则用「前后不是字母数字」的写法代替 \b 作
  * 边界，这样紧贴汉字的关键词也能命中。
- * 预置规则的颜色取粗体色（8-15），这是调色板 16 色里最亮的一档；并且
- * 一律带「加粗」，笔画更粗，深色背景上更显眼。唯一例外是接口名规则：
- * 粗体蓝（12）本身偏暗，在纯黑背景上对比度只有 4.13，达不到 WCAG 的
- * 4.5，故改用扩展色 105（135,135,255），对比度 6.94。扩展色由终端
- * 按 xterm 色立方生成，不随会话调色板变化。
+ * 大部分预置规则的颜色取粗体色（8-15），这是调色板 16 色里最亮的一档；
+ * 并且一律带「加粗」，笔画更粗，深色背景上更显眼。有三条例外，改用
+ * 扩展色（由终端按 xterm 色立方生成，不随会话调色板变化）：
+ *   接口名 105（135,135,255）：粗体蓝（12）本身偏暗，纯黑背景上对比度
+ *       只有 4.13，达不到 WCAG 的 4.5；
+ *   Info 123（135,255,255）：信息级用浅青，与告警用的红黄绿区分，不加粗；
+ *   description 123：接口描述文本用同一浅青，不加粗；
+ *   # 245（138,138,138）：配置分隔符用中灰，不抢眼，不加粗。
  * 只选色号、不改调色板的话，粗体档就是上限：要颜色本身更亮，只能在
  * 「窗口/颜色」里把对应的粗体色调亮，那会让颜色更浅。PuTTY 默认调色板
  * 的普通色在深色背景上偏暗（普通蓝的亮度约为粗体蓝的五分之一），
@@ -57,7 +60,10 @@
     "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
     "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
     "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
-    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t105\t9\n"
+    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t105\t9\n" \
+    "(?<![A-Za-z0-9_])Info(?=:)\t123\t1\n"                               \
+    "#\t245\t4\n"                                                          \
+    "description\t123\t4\n"
 
 /*
  * cn: 历史版本的默认规则，只作加载配置时的迁移依据。会话保存时全部
@@ -71,7 +77,18 @@
  * V074（cn9.0.074）：颜色取粗体色档，不加粗；MAC 地址改用粗体青。
  * V075（cn9.0.075）：颜色取粗体色档并全部加粗；接口规则不含 interface。
  * V076（cn9.0.076）：接口规则连 interface 一起匹配，颜色仍为粗体蓝 12。
+ * V077（cn9.0.077）：接口名改用扩展色 105；共 8 条，无 Info 与 # 规则。
  */
+#define CN_HL_DEFAULT_RULES_V077                                          \
+    "down\t9\t12\n"                                                        \
+    "up\t10\t12\n"                                                          \
+    "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t9\n" \
+    "(?<![A-Za-z0-9_])(?:unassigned|warnings?|warn|degraded|standby|discarded|disabled)(?![A-Za-z0-9_])\t11\t9\n" \
+    "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
+    "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
+    "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
+    "(?<![A-Za-z0-9_])(?:interface\\s+)?(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t105\t9\n"
+
 #define CN_HL_DEFAULT_RULES_V076                                          \
     "down\t9\t12\n"                                                        \
     "up\t10\t12\n"                                                          \

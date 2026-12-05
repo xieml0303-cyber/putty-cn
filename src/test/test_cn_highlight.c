@@ -487,6 +487,12 @@ static void test_default_rules(void)
     static const char r4[] = "shutdown";
     static const char r5[] = "up(s)";
     static const char r6[] = "interface Vlanif10";
+    static const char r7[] = "Info: The max number of VTY users is 5.";
+    static const char r8[] = "undo info-center enable";
+    static const char r9[] = "#";
+    static const char r10[] = "CORE#";
+    static const char r11[] = "INFO: test";
+    static const char r12[] = "description TO-TEST";
     cn_hl_hit hit[128];
     struct hitmap m;
     cn_highlight *hl;
@@ -494,10 +500,10 @@ static void test_default_rules(void)
     CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES) == NULL);
     hl = cn_highlight_create(CN_HL_DEFAULT_RULES);
 #ifdef CN_HIGHLIGHT_PCRE2
-    CHECK(cn_highlight_count(hl) == 8);
+    CHECK(cn_highlight_count(hl) == 11);
 #else
-    /* 没有 PCRE2 时只有 down、up 两条关键词规则生效 */
-    CHECK(cn_highlight_count(hl) == 2);
+    /* 没有 PCRE2 时只有 down、up、#、description 四条关键词规则生效 */
+    CHECK(cn_highlight_count(hl) == 4);
 #endif
 
     memset(hit, 0xCC, sizeof(hit));
@@ -559,20 +565,73 @@ static void test_default_rules(void)
     CHECK(hit[0] == 8 && hit[(int)strlen(r6) - 1] == 8);
 #endif
 
+    /* Info 只匹配后面跟冒号的日志前缀（第 9 条），整词不区分大小写 */
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r7, (int)strlen(r7), hit);
+    map_init(&m, r7);
+#ifdef CN_HIGHLIGHT_PCRE2
+    map_span(&m, r7, "Info", 0, 9);
+#endif
+    map_check(&m, "default: Info line", hit);
+#ifdef CN_HIGHLIGHT_PCRE2
+    CHECK(hit[0] == 9 && hit[4] == 0);            /* 冒号不着色 */
+
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r11, (int)strlen(r11),
+                       hit);
+    map_init(&m, r11);
+    map_span(&m, r11, "INFO", 0, 9);
+    map_check(&m, "default: INFO line", hit);
+#endif
+
+    /* info-center 后面不是冒号，不命中 Info 规则 */
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r8, (int)strlen(r8), hit);
+    map_init(&m, r8);
+    map_check(&m, "default: info-center line", hit);
+
+    /* 单独一行的 # 命中第 10 条；紧贴字母的 # 不算整词 */
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r9, (int)strlen(r9), hit);
+    map_init(&m, r9);
+    map_span(&m, r9, "#", 0, 10);
+    map_check(&m, "default: hash line", hit);
+
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r10, (int)strlen(r10),
+                       hit);
+    map_init(&m, r10);
+    map_check(&m, "default: CORE# line", hit);
+
+    /* description 关键词（第 11 条），整词、不区分大小写 */
+    memset(hit, 0xCC, sizeof(hit));
+    cn_highlight_match(hl, (const unsigned char *)r12, (int)strlen(r12),
+                       hit);
+    map_init(&m, r12);
+    map_span(&m, r12, "description", 0, 11);
+    map_check(&m, "default: description line", hit);
+
     /*
      * 颜色取粗体色档（8-15），并且每条都带加粗。cn9.0.074 之前取普通
      * 色档，在深色背景上偏暗；cn9.0.075 之前不加粗。cn9.0.076 起接口
      * 规则连前面的 interface 一起匹配；cn9.0.077 起接口名改用扩展色
-     * 105（比粗体蓝 12 亮一档）。历史文本留在
-     * CN_HL_DEFAULT_RULES_V073 / V074 / V075 / V076 里，只作加载配置时
-     * 的迁移依据（settings.c）。V075 与更早版本的匹配内容逐行相同。
+     * 105（比粗体蓝 12 亮一档）；cn9.0.078 起追加 Info（第 9 条）、#
+     * （第 10 条）、description（第 11 条）三条规则。历史文本留在
+     * CN_HL_DEFAULT_RULES_V073 / V074 / V075 / V076 / V077 里，只作加载
+     * 配置时的迁移依据（settings.c）。V077 与更早版本都是 8 条。
      */
     CHECK(cn_highlight_colour(hl, 1) == 9);
     CHECK(cn_highlight_flags(hl, 1) == (4 | CN_HL_F_BOLD));
     CHECK(cn_highlight_colour(hl, 2) == 10);
     CHECK(cn_highlight_flags(hl, 2) == (4 | CN_HL_F_BOLD));
 #ifdef CN_HIGHLIGHT_PCRE2
-    CHECK(cn_highlight_count(hl) == 8);
+    CHECK(cn_highlight_count(hl) == 11);
+    CHECK(cn_highlight_colour(hl, 9) == 123);
+    CHECK(cn_highlight_flags(hl, 9) == CN_HL_F_REGEX);
+    CHECK(cn_highlight_colour(hl, 10) == 245);
+    CHECK(cn_highlight_flags(hl, 10) == CN_HL_F_WORD);
+    CHECK(cn_highlight_colour(hl, 11) == 123);
+    CHECK(cn_highlight_flags(hl, 11) == CN_HL_F_WORD);
 #endif
     {
         static const int oldc[8] = { 1, 2, 9, 3, 10, 5, 13, 4 };
@@ -582,7 +641,7 @@ static void test_default_rules(void)
 
         CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V073) == NULL);
         CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V073) == 8);
-        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES) == 8);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES) == 11);
         CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V073) != 0);
         CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V074) == NULL);
         CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V074) == 8);
@@ -599,6 +658,11 @@ static void test_default_rules(void)
         CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V076) != 0);
         CHECK(strcmp(CN_HL_DEFAULT_RULES_V076,
                      CN_HL_DEFAULT_RULES_V075) != 0);
+        CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V077) == NULL);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V077) == 8);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V077) != 0);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES_V077,
+                     CN_HL_DEFAULT_RULES_V076) != 0);
         /* V075 与 V073 相比：匹配内容相同，只多一个加粗位 */
         for (i = 0; i < 8; i++) {
             char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V075, i + 1);
@@ -692,6 +756,69 @@ static void test_default_rules(void)
             sfree(pb);
             sfree(a);
             sfree(b);
+        }
+
+        /* V077 与 V076 相比只有第 8 条颜色从 12 换成 105 */
+        for (i = 0; i < 8; i++) {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V077, i + 1);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V076, i + 1);
+            char *pa, *pb;
+            int ca, cb, fa, fb;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(strcmp(pa, pb) == 0);
+            CHECK(fa == fb);
+            if (i == 7)
+                CHECK(ca != cb);
+            else
+                CHECK(ca == cb);
+            sfree(pa);
+            sfree(pb);
+            sfree(a);
+            sfree(b);
+        }
+
+        /* 当前版本的前 8 条与 V077 逐行相同，后面追加 Info、#、description */
+        for (i = 0; i < 8; i++) {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V077, i + 1);
+            char *pa, *pb;
+            int ca, cb, fa, fb;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(strcmp(pa, pb) == 0);
+            CHECK(ca == cb);
+            CHECK(fa == fb);
+            sfree(pa);
+            sfree(pb);
+            sfree(a);
+            sfree(b);
+        }
+        {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, 9);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES, 10);
+            char *c = cn_hl_rules_get(CN_HL_DEFAULT_RULES, 11);
+            char *pa, *pb, *pc;
+            int ca, cb, fa, fb;
+            int cc, fc;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(strstr(pa, "Info(?=:)") != NULL);
+            CHECK(ca == 123 && fa == CN_HL_F_REGEX);
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(strcmp(pb, "#") == 0);
+            CHECK(cb == 245 && fb == CN_HL_F_WORD);
+            CHECK(cn_hl_parse_line(c, &pc, &cc, &fc, NULL, 0));
+            CHECK(strcmp(pc, "description") == 0);
+            CHECK(cc == 123 && fc == CN_HL_F_WORD);
+            sfree(pa);
+            sfree(pb);
+            sfree(pc);
+            sfree(a);
+            sfree(b);
+            sfree(c);
         }
     }
     cn_highlight_free(hl);
@@ -1176,7 +1303,7 @@ static void test_rules_edit(void)
     CHECK(cn_hl_rules_count("") == 0);
     CHECK(cn_hl_rules_count(NULL) == 0);
     CHECK(cn_hl_rules_count(" \t\r\n\n") == 0);
-    CHECK(cn_hl_rules_count(CN_HL_DEFAULT_RULES) == 8);
+    CHECK(cn_hl_rules_count(CN_HL_DEFAULT_RULES) == 11);
 
     /* 追加：回车去掉、末尾补上换行符 */
     s = cn_hl_rules_add(src, "x\t1\t0");
@@ -1289,12 +1416,12 @@ static void test_rules_edit(void)
     sfree(s);
 
     /*
-     * 默认规则没有空行：第 1 条（down）连着往后挪 7 次就到了末尾。
+     * 默认规则没有空行：第 1 条（down）连着往后挪 10 次就到了末尾。
      * 每次都要移动它当时所在的行号——总去动第 1 行的话，换上来的
      * 另一条规则会被再换回去，两条规则来回震荡。
      */
     s = dupstr(CN_HL_DEFAULT_RULES);
-    for (i = 1; i <= 7; i++) {
+    for (i = 1; i <= 10; i++) {
         t = cn_hl_rules_move(s, i, false);
         CHECK(t != NULL);
         sfree(s);
@@ -1303,19 +1430,19 @@ static void test_rules_edit(void)
         CHECK(t && strcmp(t, "down\t9\t12") == 0);
         sfree(t);
     }
-    t = cn_hl_rules_get(s, 8);
+    t = cn_hl_rules_get(s, 11);
     CHECK(t && strcmp(t, "down\t9\t12") == 0);
     sfree(t);
     t = cn_hl_rules_get(s, 1);
     CHECK(t && strcmp(t, "up\t10\t12") == 0);
     sfree(t);
-    CHECK(cn_hl_rules_count(s) == 8);
+    CHECK(cn_hl_rules_count(s) == 11);
     CHECK(cn_highlight_validate(s) == NULL);     /* 移动不破坏任何一行 */
     sfree(s);
 
     /* 逐行取出再原样放回，文本不变 */
     s = dupstr(CN_HL_DEFAULT_RULES);
-    for (i = 1; i <= 8; i++) {
+    for (i = 1; i <= 11; i++) {
         t = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i);
         CHECK(t != NULL);
         {

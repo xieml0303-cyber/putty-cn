@@ -1051,10 +1051,11 @@ void load_open_settings(settings_r *sesskey, Conf *conf)
     gppmap(sesskey, "SSHManualHostKeys", conf, CONF_ssh_manual_hostkeys);
 
     /*
-     * cn: 语法高亮的默认规则调整过四次（cn9.0.074 颜色改成粗体色档，
+     * cn: 语法高亮的默认规则调整过五次（cn9.0.074 颜色改成粗体色档，
      * cn9.0.075 全部加粗，cn9.0.076 接口规则连 interface 一起匹配，
-     * cn9.0.077 接口名改用更亮的扩展色 105）。会话保存时全部配置项
-     * 都会写进注册表，用过
+     * cn9.0.077 接口名改用更亮的扩展色 105，cn9.0.078 新增 Info、
+     * description 与 # 三条规则）。会话保存时全部配置项都会写进注册表，
+     * 用过
      * 旧默认规则的会话里存的是旧文本，只改默认值它不会跟着变。这里
      * 只把与某个历史版本的默认规则逐字相同的文本换成当前默认规则；
      * 用户自己改过的规则不动。历史版本的文本见 conf.h 开头的
@@ -1062,6 +1063,7 @@ void load_open_settings(settings_r *sesskey, Conf *conf)
      */
     {
         static const char *const old_defaults[] = {
+            CN_HL_DEFAULT_RULES_V077,
             CN_HL_DEFAULT_RULES_V076,
             CN_HL_DEFAULT_RULES_V075,
             CN_HL_DEFAULT_RULES_V074,
