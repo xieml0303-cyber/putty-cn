@@ -1049,6 +1049,17 @@ void load_open_settings(settings_r *sesskey, Conf *conf)
         }
     }
     gppmap(sesskey, "SSHManualHostKeys", conf, CONF_ssh_manual_hostkeys);
+
+    /*
+     * cn: 语法高亮的默认配色在 cn9.0.074 从普通色档换成粗体色档（深色
+     * 背景上更清楚）。会话保存时全部配置项都会写进注册表，用过旧默认
+     * 规则的会话里存的是旧文本，只改默认值它不会跟着变。这里只把与
+     * cn9.0.073 的默认规则逐字相同的文本换成当前默认规则；用户自己
+     * 改过的规则不动。
+     */
+    if (strcmp(conf_get_str(conf, CONF_hl_rules),
+               CN_HL_DEFAULT_RULES_V073) == 0)
+        conf_set_str(conf, CONF_hl_rules, CN_HL_DEFAULT_RULES);
 }
 
 bool do_defaults(const char *session, Conf *conf)

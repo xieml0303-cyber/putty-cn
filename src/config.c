@@ -4169,7 +4169,7 @@ static void hl_load_line(struct hl_data *hd, dlgparam *dlg,
         hl_fill_editor(hd, dlg, pattern, colour, flags);
         sfree(pattern);
     } else {
-        hl_fill_editor(hd, dlg, text, 1, CN_HL_F_WORD);
+        hl_fill_editor(hd, dlg, text, 9, CN_HL_F_WORD);
     }
     sfree(text);
 }
@@ -4177,7 +4177,7 @@ static void hl_load_line(struct hl_data *hd, dlgparam *dlg,
 /*
  * 重建规则列表。select_line 大于 0 时选中该物理行号对应的项，并把
  * 这一条填进编辑区；否则不选中任何项，编辑区回到「新增一条」的状态
- * （颜色取 ANSI 红、整词匹配）。程序设置选中项不会触发选择变化
+ * （颜色取 ANSI 红(粗)、整词匹配）。程序设置选中项不会触发选择变化
  * 事件，所以填编辑区要在这里自己做。
  */
 static void hl_fill_list(struct hl_data *hd, dlgparam *dlg, Conf *conf,
@@ -4228,7 +4228,7 @@ static void hl_fill_list(struct hl_data *hd, dlgparam *dlg, Conf *conf,
         hl_load_line(hd, dlg, conf_get_str(conf, CONF_hl_rules),
                      select_line);
     } else {
-        hl_fill_editor(hd, dlg, "", 1, CN_HL_F_WORD);
+        hl_fill_editor(hd, dlg, "", 9, CN_HL_F_WORD);
     }
 }
 
@@ -4245,7 +4245,7 @@ static char *hl_read_editor(struct hl_data *hd, dlgparam *dlg)
 {
     char *pattern = dlg_editbox_get(hd->pattern, dlg), *line;
     int i = dlg_listbox_index(hd->colour, dlg);
-    int colour = i >= 0 ? dlg_listbox_getid(hd->colour, dlg, i) : 1;
+    int colour = i >= 0 ? dlg_listbox_getid(hd->colour, dlg, i) : 9;
     int flags = 0;
 
     for (i = 0; i < 5; i++)

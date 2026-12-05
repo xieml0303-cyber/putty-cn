@@ -38,9 +38,30 @@
  * 不能是英文字母、数字或下划线（与是否勾选「正则」无关，对两种规则
  * 都生效）。预置的正则规则用「前后不是字母数字」的写法代替 \b 作
  * 边界，这样紧贴汉字的关键词也能命中。
+ * 预置规则的颜色一律取粗体色（8-15）：只是颜色更亮，字不会变粗。
+ * PuTTY 默认调色板的普通色在深色背景上偏暗，普通蓝的亮度约为粗体蓝
+ * 的五分之一；cn9.0.073 及更早用的是普通色，实测在黑底上看不清。
  * 解析与匹配见 terminal/cn-highlight.c，界面见 config.c 的「窗口/高亮」。
  */
 #define CN_HL_DEFAULT_RULES                                               \
+    "down\t9\t4\n"                                                        \
+    "up\t10\t4\n"                                                          \
+    "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t1\n" \
+    "(?<![A-Za-z0-9_])(?:unassigned|warnings?|warn|degraded|standby|discarded|disabled)(?![A-Za-z0-9_])\t11\t1\n" \
+    "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t1\n" \
+    "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t1\n" \
+    "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t1\n" \
+    "(?<![A-Za-z0-9_])(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t1\n"
+
+/*
+ * cn: cn9.0.073 使用的默认规则（颜色取普通色档）。它只作加载配置时的
+ * 迁移依据：会话保存时全部配置项都会写进注册表，用过旧默认规则的会话
+ * 里存的是这段文本，只改默认值它不会跟着变。settings.c 的
+ * load_open_settings 把与它逐字相同的文本换成 CN_HL_DEFAULT_RULES，
+ * 用户自己改过的规则不动。这个宏的内容保持原样；以后再换默认配色时
+ * 另起一个宏，并在 load_open_settings 里加一条对应的判断。
+ */
+#define CN_HL_DEFAULT_RULES_V073                                          \
     "down\t1\t4\n"                                                        \
     "up\t2\t4\n"                                                          \
     "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t1\n" \

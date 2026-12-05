@@ -546,14 +546,51 @@ static void test_default_rules(void)
     map_span(&m, r5, "up", 0, 2);
     map_check(&m, "default: up(s)", hit);
 
-    CHECK(cn_highlight_colour(hl, 1) == 1);
+    /*
+     * 颜色取粗体色档（8-15）。cn9.0.074 之前取普通色档，在深色背景上
+     * 偏暗；旧文本留在 CN_HL_DEFAULT_RULES_V073 里，只作加载配置时的
+     * 迁移依据（settings.c）。两版的匹配内容与标志位必须逐行相同，
+     * 只有颜色索引不同：普通色换成同色相的粗体色，原本就是粗体色的
+     * 不变，MAC 地址由粗体紫改成粗体青，与 IPv4 地址区分开。
+     */
+    CHECK(cn_highlight_colour(hl, 1) == 9);
     CHECK(cn_highlight_flags(hl, 1) == 4);
-    CHECK(cn_highlight_colour(hl, 2) == 2);
+    CHECK(cn_highlight_colour(hl, 2) == 10);
     CHECK(cn_highlight_flags(hl, 2) == 4);
 #ifdef CN_HIGHLIGHT_PCRE2
-    CHECK(cn_highlight_colour(hl, 6) == 5);
-    CHECK(cn_highlight_flags(hl, 6) == 1);
+    CHECK(cn_highlight_count(hl) == 8);
 #endif
+    {
+        static const int oldc[8] = { 1, 2, 9, 3, 10, 5, 13, 4 };
+        static const int newc[8] = { 9, 10, 9, 11, 10, 13, 14, 12 };
+        int i;
+
+        CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V073) == NULL);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V073) == 8);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES) == 8);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V073) != 0);
+        for (i = 0; i < 8; i++) {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V073, i + 1);
+            char *pa, *pb;
+            int ca, cb, fa, fb;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(strcmp(pa, pb) == 0);
+            CHECK(fa == fb);
+            CHECK(ca == newc[i]);
+            CHECK(cb == oldc[i]);
+#ifdef CN_HIGHLIGHT_PCRE2
+            CHECK(cn_highlight_colour(hl, i + 1) == newc[i]);
+            CHECK(cn_highlight_flags(hl, i + 1) == fa);
+#endif
+            sfree(pa);
+            sfree(pb);
+            sfree(a);
+            sfree(b);
+        }
+    }
     cn_highlight_free(hl);
 }
 
