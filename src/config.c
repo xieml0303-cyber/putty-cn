@@ -5958,9 +5958,12 @@ void setup_config_box(struct controlbox *b, bool midsession,
     str = dupprintf("调整 %s 显示的精确颜色", appname);
     s = ctrl_getset(b, "窗口/颜色", "adjust", str);
     sfree(str);
-    ctrl_text(s, "选择列表中的颜色，然后点击"
-              "“修改”按钮改变其具体数值。",
-              HELPCTX(colours_config));
+    /*
+     * cn: 原来这里还有一行「选择列表中的颜色，然后点击“修改”按钮…」
+     * 的操作提示，占两行高度，把右下角的「修改 / 从 MobaXterm 导入」
+     * 按钮顶到全局按钮行上（2026-12-05 主人截图反馈）。列表标签
+     * 「选择颜色进行修改」已经表达同一意思，删掉提示腾出空间。
+     */
     ctrl_columns(s, 2, 67, 33);
     cd = (struct colour_data *)ctrl_alloc(b, sizeof(struct colour_data));
     cd->listbox = ctrl_listbox(s, "选择颜色进行修改(U)：", 'u',
