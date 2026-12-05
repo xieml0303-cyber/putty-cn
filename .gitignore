@@ -60,6 +60,9 @@ tests/shot-*.png
 tests/srv-out.log
 tests/server-run.log
 
+# cn-autotest 脚本运行写出的报告（脚本本身入库，结果不入库）
+*.result.txt
+
 # 本地资料夹：报告/文档/备份/测试脚本，留存本地不入库（2026-11-07 隔离）
 workspace/
 

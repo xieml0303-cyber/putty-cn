@@ -18,6 +18,8 @@
 #include "licence.h"
 /* cn: 取 TEXTVER 拼配置窗口标题（见 do_config 里 wintitle 赋值处）。 */
 #include "version.h"
+/* cn: 配置框脚本化 smoke 测试（见 cn-autotest.c）。 */
+#include "cn-autotest.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -1515,9 +1517,21 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
                 config_box_navigate_to_path(pds->dp, demo_screenshot_panel);
             SetTimer(hwnd, DEMO_SCREENSHOT_TIMER_ID, TICKSPERSEC, NULL);
         }
+
+        /*
+         * cn: 脚本化 smoke 测试。控件与首轮刷新都已就绪，挂一个短定时器
+         * 再执行脚本（见 cn-autotest.c）。未启用时该调用直接返回。
+         */
+        cn_autotest_dialog_ready(hwnd);
         return 0;
 
       case WM_TIMER:
+        /*
+         * cn: 脚本测试的定时器先处理；不是它的定时器就交回下面的原有
+         * 逻辑（1321 的列表 pin 重试等）。
+         */
+        if (cn_autotest_handle_timer(hwnd, (UINT_PTR)wParam))
+            return 0;
         if ((UINT_PTR)wParam == 1231) {
             /*
              * cn: 列表高度终态后补一次精确 pin（见 cn_style_snapshot_buttons）。

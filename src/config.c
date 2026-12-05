@@ -2143,13 +2143,8 @@ static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
 
     /* 主机名已空：重建历史列表（清空过滤），再把选中行取消。 */
     cn_filter_history_from_host(dlg, conf);
-    {
-        int listid = ssd->listbox
-            ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
-        if (listid >= 0 && dlg_get_platform_window(dlg))
-            SendDlgItemMessage((HWND)dlg_get_platform_window(dlg),
-                               listid + 1, LB_SETCURSEL, (WPARAM)-1, 0);
-    }
+    if (ssd->listbox)
+        dlg_listbox_select(ssd->listbox, dlg, -1);
 
     refresh_session_buttons(ssd, dlg, conf);
 }

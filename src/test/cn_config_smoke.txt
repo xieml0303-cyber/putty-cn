@@ -1,0 +1,40 @@
+# cn: 配置框会话页 smoke 测试
+#
+# 用法：
+#   dist\putty.exe -cn-autotest src\test\cn_config_smoke.txt
+#
+# 结果写到 src\test\cn_config_smoke.txt.result.txt。
+
+# 1) 初始状态：SSH、端口 22
+expect proto ssh
+expect field port 22
+
+# 2) 四项有值时切到串口：应恢复默认（串口/9600、用户名与密码空）
+set host 10.0.0.1
+set port 2222
+set user root
+set pass secret
+expect field host 10.0.0.1
+save width pass base
+click serial
+expect proto serial
+expect field port 9600
+expect field user
+expect field pass
+expect width pass gt base
+
+# 3) 切回 SSH 同样是默认值，密码框宽度要还原
+click ssh
+expect proto ssh
+expect field host
+expect field port 22
+expect field user
+expect field pass
+expect width pass eq base
+
+# 4) 历史列表选中在切换连接类型时取消
+select history 0
+expect listsel 1
+click serial
+expect listsel 0
+log 切换协议后历史选中已取消

@@ -1,5 +1,6 @@
 #include "putty.h"
 #include "storage.h"
+#include "cn-autotest.h"
 
 /* cn: 文件传输窗口界面自检默认编入；-DCN_SFTP_SELFTEST=0 时裁掉。 */
 #ifndef CN_SFTP_SELFTEST
@@ -40,6 +41,8 @@ static char *sftp_recurse_dst = NULL;
 /* cn: -sftp-resume 断点续传自检的本地文件与远端路径 */
 static char *sftp_resume_src = NULL;
 static char *sftp_resume_dst = NULL;
+/* cn: -cn-autotest 配置框脚本化 smoke 测试的脚本路径 */
+static char *cn_autotest_script = NULL;
 
 /* cn: 自测入口，实现在 sftpxfer.c / sftpwin.c */
 void sftp_selftest_list(Conf *conf, const char *path);
@@ -285,6 +288,19 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
                     sftp_resume_dst =
                         dupstr(cmdline_arg_to_str(arglist->args[arglistpos++]));
                 }
+            } else if (!strcmp(p, "-cn-autotest")) {
+                /*
+                 * cn: 配置框脚本化 smoke 测试。用法：
+                 *   putty -cn-autotest <脚本文件>
+                 * 打开配置框，按脚本操作控件并断言，结果写到
+                 * <脚本文件>.result.txt 后自动退出。
+                 */
+                if (!arglist->args[arglistpos]) {
+                    cmdline_error("%s 需要脚本文件", p);
+                } else {
+                    cn_autotest_script =
+                        dupstr(cmdline_arg_to_str(arglist->args[arglistpos++]));
+                }
             } else if (*p != '-') {
                 cmdline_error("意外的参数 \"%s\"", p);
             } else {
@@ -301,6 +317,14 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
         conf_set_str(conf, CONF_host, "demo-server.example.com");
         do_config(conf);
         cleanup_exit(0);
+    } else if (cn_autotest_script) {
+        /*
+         * cn: 配置框脚本化 smoke 测试。从默认设置起跑，脚本结果落盘，
+         * 通过与否转成进程退出码，方便外部批处理判读。
+         */
+        load_open_settings(NULL, conf);
+        bool ok = cn_autotest_run(conf, cn_autotest_script);
+        cleanup_exit(ok ? 0 : 1);
     } else if (sftp_list_path) {
         /*
          * cn: 自测模式。这里不进 GUI，直接把结果写到标准输出。
