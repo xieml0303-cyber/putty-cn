@@ -38,12 +38,36 @@
  * 不能是英文字母、数字或下划线（与是否勾选「正则」无关，对两种规则
  * 都生效）。预置的正则规则用「前后不是字母数字」的写法代替 \b 作
  * 边界，这样紧贴汉字的关键词也能命中。
- * 预置规则的颜色一律取粗体色（8-15）：只是颜色更亮，字不会变粗。
- * PuTTY 默认调色板的普通色在深色背景上偏暗，普通蓝的亮度约为粗体蓝
- * 的五分之一；cn9.0.073 及更早用的是普通色，实测在黑底上看不清。
+ * 预置规则的颜色取粗体色（8-15），这是调色板 16 色里最亮的一档；并且
+ * 一律带「加粗」，笔画更粗，深色背景上更显眼。只选色号、不改调色板
+ * 的话，颜色到这里已经到顶：要颜色本身更亮，只能在「窗口/颜色」里把
+ * 对应的粗体色调亮，那会让颜色更浅。PuTTY 默认调色板的普通色在深色
+ * 背景上偏暗（普通蓝的亮度约为粗体蓝的五分之一），cn9.0.073 及更早
+ * 用的是普通色，实测在黑底上看不清。
  * 解析与匹配见 terminal/cn-highlight.c，界面见 config.c 的「窗口/高亮」。
  */
 #define CN_HL_DEFAULT_RULES                                               \
+    "down\t9\t12\n"                                                        \
+    "up\t10\t12\n"                                                          \
+    "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t9\n" \
+    "(?<![A-Za-z0-9_])(?:unassigned|warnings?|warn|degraded|standby|discarded|disabled)(?![A-Za-z0-9_])\t11\t9\n" \
+    "(?<![A-Za-z0-9_])(?:active|established|connected|success(?:ful|fully)?|enabled)(?![A-Za-z0-9_])\t10\t9\n" \
+    "(?<![A-Za-z0-9_])\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?(?![A-Za-z0-9_])\t13\t9\n" \
+    "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t9\n" \
+    "(?<![A-Za-z0-9_])(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t9\n"
+
+/*
+ * cn: 历史版本的默认规则，只作加载配置时的迁移依据。会话保存时全部
+ * 配置项都会写进注册表，用过旧默认规则的会话里存的是旧文本，只改
+ * 默认值它不会跟着变。settings.c 的 load_open_settings 把与其中任一
+ * 版本逐字相同的文本换成当前默认规则，用户自己改过的规则不动。
+ * 这些宏的内容保持原样。以后再调整默认规则时，把调整前的文本原样
+ * 存成一个新宏加在这里，并把它加进 load_open_settings 的历史版本表。
+ *
+ * V073（cn9.0.073）：颜色取普通色档，不加粗。
+ * V074（cn9.0.074）：颜色取粗体色档，不加粗；MAC 地址改用粗体青。
+ */
+#define CN_HL_DEFAULT_RULES_V074                                          \
     "down\t9\t4\n"                                                        \
     "up\t10\t4\n"                                                          \
     "(?<![A-Za-z0-9_])(?:shutdown|unreachable|errors?|failed|failure|invalid|denied|cannot|not found|refused)(?![A-Za-z0-9_])\t9\t1\n" \
@@ -53,14 +77,6 @@
     "(?<![A-Za-z0-9_])(?:[0-9A-Fa-f]{4}-){2}[0-9A-Fa-f]{4}(?![A-Za-z0-9_])\t14\t1\n" \
     "(?<![A-Za-z0-9_])(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|XGigabitEthernet|TwentyFiveGigE|FortyGigE|HundredGigE|Eth-Trunk|Ethernet|Port-channel|LoopBack|Loopback|Vlanif|MEth|Tunnel|Vlan|NULL|Null|10GE|25GE|40GE|100GE|GE|Eth|Fa|Gi|Te)[0-9/:.]+(?![A-Za-z0-9_])\t12\t1\n"
 
-/*
- * cn: cn9.0.073 使用的默认规则（颜色取普通色档）。它只作加载配置时的
- * 迁移依据：会话保存时全部配置项都会写进注册表，用过旧默认规则的会话
- * 里存的是这段文本，只改默认值它不会跟着变。settings.c 的
- * load_open_settings 把与它逐字相同的文本换成 CN_HL_DEFAULT_RULES，
- * 用户自己改过的规则不动。这个宏的内容保持原样；以后再换默认配色时
- * 另起一个宏，并在 load_open_settings 里加一条对应的判断。
- */
 #define CN_HL_DEFAULT_RULES_V073                                          \
     "down\t1\t4\n"                                                        \
     "up\t2\t4\n"                                                          \
@@ -1401,10 +1417,11 @@ CONF_OPTION(winclass,
  * 颜色只记调色板索引，调色板的取值来自 CONF_colours，所以导入或修改
  * 配色之后，高亮颜色自动跟随，规则本身不需要带颜色值。
  * hl_alt_screen 控制在备用屏幕（vim、less 这类全屏程序）里是否也着色。
+ * hl_enable 自 cn9.0.075 起默认开启（之前默认关闭，需要逐个会话勾选）。
  */
 CONF_OPTION(hl_enable,
     VALUE_TYPE(BOOL),
-    DEFAULT_BOOL(false),
+    DEFAULT_BOOL(true),
     SAVE_KEYWORD("CNHighlightEnable"),
 )
 CONF_OPTION(hl_alt_screen,

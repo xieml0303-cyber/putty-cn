@@ -547,16 +547,15 @@ static void test_default_rules(void)
     map_check(&m, "default: up(s)", hit);
 
     /*
-     * 颜色取粗体色档（8-15）。cn9.0.074 之前取普通色档，在深色背景上
-     * 偏暗；旧文本留在 CN_HL_DEFAULT_RULES_V073 里，只作加载配置时的
-     * 迁移依据（settings.c）。两版的匹配内容与标志位必须逐行相同，
-     * 只有颜色索引不同：普通色换成同色相的粗体色，原本就是粗体色的
-     * 不变，MAC 地址由粗体紫改成粗体青，与 IPv4 地址区分开。
+     * 颜色取粗体色档（8-15），并且每条都带加粗。cn9.0.074 之前取普通
+     * 色档，在深色背景上偏暗；cn9.0.075 之前不加粗。历史文本留在
+     * CN_HL_DEFAULT_RULES_V073、CN_HL_DEFAULT_RULES_V074 里，只作加载
+     * 配置时的迁移依据（settings.c）。各版本的匹配内容必须逐行相同。
      */
     CHECK(cn_highlight_colour(hl, 1) == 9);
-    CHECK(cn_highlight_flags(hl, 1) == 4);
+    CHECK(cn_highlight_flags(hl, 1) == (4 | CN_HL_F_BOLD));
     CHECK(cn_highlight_colour(hl, 2) == 10);
-    CHECK(cn_highlight_flags(hl, 2) == 4);
+    CHECK(cn_highlight_flags(hl, 2) == (4 | CN_HL_F_BOLD));
 #ifdef CN_HIGHLIGHT_PCRE2
     CHECK(cn_highlight_count(hl) == 8);
 #endif
@@ -569,6 +568,11 @@ static void test_default_rules(void)
         CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V073) == 8);
         CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES) == 8);
         CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V073) != 0);
+        CHECK(cn_highlight_validate(CN_HL_DEFAULT_RULES_V074) == NULL);
+        CHECK(cn_hl_rules_lines(CN_HL_DEFAULT_RULES_V074) == 8);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES, CN_HL_DEFAULT_RULES_V074) != 0);
+        CHECK(strcmp(CN_HL_DEFAULT_RULES_V074,
+                     CN_HL_DEFAULT_RULES_V073) != 0);
         for (i = 0; i < 8; i++) {
             char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
             char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V073, i + 1);
@@ -578,13 +582,32 @@ static void test_default_rules(void)
             CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
             CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
             CHECK(strcmp(pa, pb) == 0);
-            CHECK(fa == fb);
+            CHECK(fa == (fb | CN_HL_F_BOLD));
             CHECK(ca == newc[i]);
             CHECK(cb == oldc[i]);
 #ifdef CN_HIGHLIGHT_PCRE2
             CHECK(cn_highlight_colour(hl, i + 1) == newc[i]);
             CHECK(cn_highlight_flags(hl, i + 1) == fa);
 #endif
+            sfree(pa);
+            sfree(pb);
+            sfree(a);
+            sfree(b);
+        }
+
+        /* 与 cn9.0.074 相比只多了加粗位：颜色相同，标志位多一个 8 */
+        for (i = 0; i < 8; i++) {
+            char *a = cn_hl_rules_get(CN_HL_DEFAULT_RULES, i + 1);
+            char *b = cn_hl_rules_get(CN_HL_DEFAULT_RULES_V074, i + 1);
+            char *pa, *pb;
+            int ca, cb, fa, fb;
+
+            CHECK(cn_hl_parse_line(a, &pa, &ca, &fa, NULL, 0));
+            CHECK(cn_hl_parse_line(b, &pb, &cb, &fb, NULL, 0));
+            CHECK(strcmp(pa, pb) == 0);
+            CHECK(ca == cb);
+            CHECK(fa == (fb | CN_HL_F_BOLD));
+            CHECK((fa & CN_HL_F_BOLD) != 0);
             sfree(pa);
             sfree(pb);
             sfree(a);
@@ -1197,14 +1220,14 @@ static void test_rules_edit(void)
         sfree(s);
         s = t;
         t = cn_hl_rules_get(s, i + 1);           /* 它挪到了下一行 */
-        CHECK(t && strcmp(t, "down\t9\t4") == 0);
+        CHECK(t && strcmp(t, "down\t9\t12") == 0);
         sfree(t);
     }
     t = cn_hl_rules_get(s, 8);
-    CHECK(t && strcmp(t, "down\t9\t4") == 0);
+    CHECK(t && strcmp(t, "down\t9\t12") == 0);
     sfree(t);
     t = cn_hl_rules_get(s, 1);
-    CHECK(t && strcmp(t, "up\t10\t4") == 0);
+    CHECK(t && strcmp(t, "up\t10\t12") == 0);
     sfree(t);
     CHECK(cn_hl_rules_count(s) == 8);
     CHECK(cn_highlight_validate(s) == NULL);     /* 移动不破坏任何一行 */
