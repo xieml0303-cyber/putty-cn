@@ -8,8 +8,13 @@
 
 FontSpec *platform_default_fontspec(const char *name)
 {
+    /*
+     * cn: 默认字体取「默认设置」会话在用的 DejaVu Sans Mono 12。
+     * 这是本机常用等宽字体；没装该字体的机器会由 Windows 字体映射
+     * 自动替换。
+     */
     if (!strcmp(name, "Font"))
-        return fontspec_new("新宋体", false, 12, GB2312_CHARSET);
+        return fontspec_new("DejaVu Sans Mono", false, 12, 0);
     else
         return fontspec_new_default();
 }
