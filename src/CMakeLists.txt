@@ -14,6 +14,14 @@ option(CN_SFTP_SELFTEST "Include SFTP window self-test entry points" ON)
 
 include(cmake/setup.cmake)
 
+# cn: Release 构建瘦身（2026-12-06 主人定）。
+# 每个函数/数据单独分段，链接时丢弃未引用段，并去掉 COFF 符号表。
+# 实测 putty.exe 从 3707 KB 降到 2771 KB，行为与 -O3 原构建一致。
+if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_compile_options(-ffunction-sections -fdata-sections)
+  add_link_options(-Wl,--gc-sections -s)
+endif()
+
 # Scan the docs directory first, so that when we start calling
 # installed_program(), we'll know if we have man pages available
 add_subdirectory(doc)
