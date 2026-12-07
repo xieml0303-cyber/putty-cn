@@ -203,7 +203,8 @@ static char *serial_configure(Serial *serial, HANDLE serport, Conf *conf)
  * 会话里保存的串口（例如 COM3）换机器、或 USB 转串口没插时就不存在，
  * 直接连接（含任务栏「最近会话」里的「串口」）会失败。这里复用配置框
  * 填充端口列表的同一套优先级：保存的物理口还在就原样用；否则优先
- * 第一个物理口，没有物理口再退回第一个可用端口（蓝牙虚拟口）。
+ * 第一个物理口。显式设备路径（\\.\...）不参与匹配，按原样使用；保存
+ * 的蓝牙口仍然存在且没有物理口可换时也保持原样。
  *
  * 返回 NULL 表示不需要替换（保存的端口有效，或本机枚举不到端口）。
  * 返回的字符串由调用方 sfree。
@@ -213,6 +214,15 @@ static char *cn_serial_auto_pick(const char *saved)
     int nports = 0, i;
     char **ports;
     char *chosen = NULL;
+    bool saved_found = false;
+
+    /*
+     * 显式设备路径（\\.\COM3、\\.\WCEUSBSH001 等）是用户点名要用的
+     * 具体设备，枚举列表里只有 "COMx" 短名，没法对应。原样使用，
+     * 不参与自动匹配 —— serial_init 后面会按含反斜杠的写法直接打开。
+     */
+    if (saved && strchr(saved, '\\'))
+        return NULL;
 
     ports = get_serial_ports(&nports);
     if (nports <= 0) {
@@ -231,6 +241,7 @@ static char *cn_serial_auto_pick(const char *saved)
                     free_serial_ports(ports, nports);
                     return NULL;
                 }
+                saved_found = true;
                 break;
             }
         }
@@ -242,8 +253,17 @@ static char *cn_serial_auto_pick(const char *saved)
             break;
         }
     }
-    if (!chosen)
+    if (!chosen) {
+        /*
+         * 没有物理口可换：保存的蓝牙口还在就保持原样；否则（保存值
+         * 为空或已不存在）才退回第一个可用口。
+         */
+        if (saved_found) {
+            free_serial_ports(ports, nports);
+            return NULL;
+        }
         chosen = dupstr(ports[0]);
+    }
 
     free_serial_ports(ports, nports);
     return chosen;

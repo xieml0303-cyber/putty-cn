@@ -580,6 +580,43 @@ static IShellLink *make_recent_link(const struct recent_conn *rc)
     return ret;
 }
 
+/*
+ * cn: 判断某条链接是否被用户从跳转列表里删掉了。
+ *
+ * Windows 通过 BeginList 把用户删除的条目放进 user-removed 列表；
+ * 我们按链接描述（description）比对，命中就不再加回去。保存会话与
+ * 最近连接两类条目都必须过这一关，否则删掉的条目每次启动都会复活。
+ */
+static bool cn_link_is_removed(IObjectArray *removed, UINT nremoved,
+                               IShellLink *link)
+{
+    UINT i;
+    char desc1[2048];
+
+    if (!removed || nremoved == 0)
+        return false;
+    if (!SUCCEEDED(link->lpVtbl->GetDescription(link, desc1,
+                                                sizeof(desc1) - 1)))
+        return false;
+
+    for (i = 0; i < nremoved; i++) {
+        IShellLink *rlink;
+        char desc2[2048];
+
+        if (SUCCEEDED(removed->lpVtbl->GetAt(
+                          removed, i, COMPTR(IShellLink, &rlink)))) {
+            bool same =
+                SUCCEEDED(rlink->lpVtbl->GetDescription(
+                              rlink, desc2, sizeof(desc2) - 1)) &&
+                !strcmp(desc1, desc2);
+            rlink->lpVtbl->Release(rlink);
+            if (same)
+                return true;
+        }
+    }
+    return false;
+}
+
 /* Updates jumplist from registry. */
 static void update_jumplist_from_registry(void)
 {
@@ -661,6 +698,12 @@ static void update_jumplist_from_registry(void)
             link = make_recent_link(&conns[ci]);
             if (!link)
                 continue;
+            /* 用户删掉过的条目不再加回去，与保存会话分支一致。 */
+            if (cn_link_is_removed(pRemoved, nremoved, link)) {
+                link->lpVtbl->Release(link);
+                link = NULL;
+                continue;
+            }
 
             title = conns[ci].port > 0
                 ? dupprintf("%s:%d", conns[ci].host, conns[ci].port)
@@ -702,27 +745,10 @@ static void update_jumplist_from_registry(void)
 
         link = make_shell_link(NULL, piterator);
         if (link) {
-            UINT i;
-            bool found;
-
             /*
              * Check that the link isn't in the user-removed list.
              */
-            for (i = 0, found = false; i < nremoved && !found; i++) {
-                IShellLink *rlink;
-                if (SUCCEEDED(pRemoved->lpVtbl->GetAt(
-                                  pRemoved, i, COMPTR(IShellLink, &rlink)))) {
-                    char desc1[2048], desc2[2048];
-                    if (SUCCEEDED(link->lpVtbl->GetDescription(
-                                      link, desc1, sizeof(desc1)-1)) &&
-                        SUCCEEDED(rlink->lpVtbl->GetDescription(
-                                      rlink, desc2, sizeof(desc2)-1)) &&
-                        !strcmp(desc1, desc2)) {
-                        found = true;
-                    }
-                    rlink->lpVtbl->Release(rlink);
-                }
-            }
+            bool found = cn_link_is_removed(pRemoved, nremoved, link);
 
             if (!found) {
                 collection->lpVtbl->AddObject(collection, link);

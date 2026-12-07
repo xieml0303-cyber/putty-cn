@@ -255,17 +255,22 @@ static bool cn_at_eq_ws(const wchar_t *actual, const char *expected_utf8)
  * 命令分发。
  */
 
+/*
+ * cn: 分词与取剩余文本。行尾的 '\r' 一律按空白处理 —— 脚本常以
+ * CRLF 保存（Windows 编辑器、core.autocrlf 的 checkout 都会这样），
+ * 只按 '\n' 切行会让最后一个 token 带上 '\r'，断言与控件名全部失配。
+ */
 static char *cn_at_tok(char **pp)
 {
     char *p = *pp;
-    while (*p == ' ' || *p == '\t')
+    while (*p == ' ' || *p == '\t' || *p == '\r')
         p++;
     if (!*p) {
         *pp = p;
         return NULL;
     }
     char *start = p;
-    while (*p && *p != ' ' && *p != '\t')
+    while (*p && *p != ' ' && *p != '\t' && *p != '\r')
         p++;
     if (*p)
         *p++ = '\0';
@@ -276,7 +281,7 @@ static char *cn_at_tok(char **pp)
 static char *cn_at_rest(char **pp)
 {
     char *p = *pp;
-    while (*p == ' ' || *p == '\t')
+    while (*p == ' ' || *p == '\t' || *p == '\r')
         p++;
     char *end = p + strlen(p);
     while (end > p && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
