@@ -91,8 +91,18 @@ add_library(guiterminal STATIC
 # 就停下来报错，装法：pacman -S mingw-w64-x86_64-pcre2；库装在别处用
 # -DPCRE2_ROOT=<mingw64 目录> 指定。其他平台不定义 CN_HIGHLIGHT_PCRE2，
 # 此时只有关键词规则生效，正则规则在配置框里报「此版本未包含正则支持」。
-set(PCRE2_ROOT "C:/msys64/mingw64" CACHE PATH
+# MSYS2 的安装位置不固定：本机在 C:/msys64，GitHub Actions 的
+# setup-msys2 装在 D:/a/_temp/msys64，但它会给 msys2 shell 设置
+# MINGW_PREFIX。优先用这个环境变量，没有再退回本机常见路径。
+set(PCRE2_ROOT "" CACHE PATH
     "MSYS2 mingw64 root that provides PCRE2 (include/pcre2.h, lib/libpcre2-8.a)")
+if(NOT PCRE2_ROOT)
+  if(DEFINED ENV{MINGW_PREFIX})
+    set(PCRE2_ROOT "$ENV{MINGW_PREFIX}")
+  else()
+    set(PCRE2_ROOT "C:/msys64/mingw64")
+  endif()
+endif()
 if(WIN32)
   if(NOT EXISTS "${PCRE2_ROOT}/include/pcre2.h" OR
      NOT EXISTS "${PCRE2_ROOT}/lib/libpcre2-8.a")
