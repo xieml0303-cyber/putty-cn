@@ -2093,30 +2093,25 @@ static void cn_session_clear_field(HWND edit, void *ctx)
 }
 
 /*
- * cn: 切换连接类型后，把会话页四项输入恢复默认值，并取消历史列表中
- * 的选中行（2026-12-05 主人要求）。
+ * cn: 把四个登录输入恢复成初始默认状态（不改连接类型）。
  *
- * 默认值按目标协议定：
- *   - SSH / Telnet：主机名空、端口取该协议默认端口、用户名空、密码空；
+ * 默认值按当前协议定：
+ *   - SSH / Telnet：主机名空、端口取协议默认端口、用户名空、密码空；
  *   - 串口：串口名清空（刷新时由下拉列表自动选第一个可用串口）、
  *           波特率 9600。
  *
- * 「恢复默认」是程序行为，不是用户清空：两个回填闸门都要立起来，
- * 防止 dlg_editbox_set 发出的 EN_CHANGE 把历史过滤联动或密码清空语义
- * 搅乱。取消选中直接发 LB_SETCURSEL(-1)，不走 select_history_entry ——
- * 后者会把列表条目回填进表单，正好与清空相反；而且必须放在历史列表
- * 按新主机名重建之后，否则重建会按旧选中把它复活。
+ * 调用方负责设置 cn_history_refilling：这是程序回填，不是用户改动，
+ * 不该触发历史过滤。密码不在 Conf 里，存在 cmdline 槽位，要清槽位
+ * 并发回填闸门清显示。
  */
-static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
-                                    dlgparam *dlg, Conf *conf, int newproto)
+static void cn_reset_login_fields(struct sessionsaver_data *ssd,
+                                  dlgparam *dlg, Conf *conf, int proto)
 {
-    cn_history_refilling = true;
-
-    if (newproto == PROT_SERIAL) {
+    if (proto == PROT_SERIAL) {
         conf_set_str(conf, CONF_serline, "");
         conf_set_int(conf, CONF_serspeed, 9600);
     } else {
-        const struct BackendVtable *nvt = backend_vt_from_proto(newproto);
+        const struct BackendVtable *nvt = backend_vt_from_proto(proto);
         conf_set_str(conf, CONF_host, "");
         conf_set_int(conf, CONF_port, nvt ? nvt->default_port : 0);
         /* 串口名也清掉，免得下次切到串口时把上一条会话的串口带回来。 */
@@ -2124,14 +2119,11 @@ static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
     }
     conf_set_str(conf, CONF_username, "");
 
-    /* 密码不在 Conf 里，存在 cmdline 槽位：清槽位 + 清显示。 */
     cn_passbox_refilling = true;
     if (ssd->passbox)
         dlg_editbox_set(ssd->passbox, dlg, "");
     cn_passbox_refilling = false;
     cmdline_set_password(NULL);
-
-    cn_history_refilling = false;
 
     /* 让三组控件按新的 Conf 重读一次（串口下拉也在这里重灌）。 */
     if (ssd->hostbox)
@@ -2140,6 +2132,24 @@ static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
         dlg_refresh(ssd->portbox, dlg);
     if (ssd->userbox)
         dlg_refresh(ssd->userbox, dlg);
+}
+
+/*
+ * cn: 切换连接类型后，把会话页四项输入恢复默认值，并取消历史列表中
+ * 的选中行（2026-12-05 主人要求）。
+ *
+ * 「恢复默认」是程序行为，不是用户清空：回填闸门要立起来，防止
+ * dlg_editbox_set 发出的 EN_CHANGE 把历史过滤联动或密码清空语义
+ * 搅乱。取消选中直接发 LB_SETCURSEL(-1)，不走 select_history_entry ——
+ * 后者会把列表条目回填进表单，正好与清空相反；而且必须放在历史列表
+ * 按新主机名重建之后，否则重建会按旧选中把它复活。
+ */
+static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
+                                    dlgparam *dlg, Conf *conf, int newproto)
+{
+    cn_history_refilling = true;
+    cn_reset_login_fields(ssd, dlg, conf, newproto);
+    cn_history_refilling = false;
 
     /* 主机名已空：重建历史列表（清空过滤），再把选中行取消。 */
     cn_filter_history_from_host(dlg, conf);
@@ -3007,6 +3017,33 @@ static void cn_hook_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg)
 }
 
 /*
+ * cn: 四个登录输入当前是否不是初始默认状态。点目录时只有真有值才清空，
+ * 避免在本来就空的表单上反复刷新控件。
+ */
+static bool cn_login_fields_dirty(Conf *conf)
+{
+    const char *username = conf_get_str(conf, CONF_username);
+
+    if (username && *username)
+        return true;
+    if (cmdline_have_password())
+        return true;
+
+    if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL) {
+        const char *serline = conf_get_str(conf, CONF_serline);
+        return (serline && *serline) ||
+            conf_get_int(conf, CONF_serspeed) != 9600;
+    } else {
+        const struct BackendVtable *vt =
+            backend_vt_from_proto(conf_get_int(conf, CONF_protocol));
+        const char *host = conf_get_str(conf, CONF_host);
+        int defport = vt ? vt->default_port : 0;
+
+        return (host && *host) || conf_get_int(conf, CONF_port) != defport;
+    }
+}
+
+/*
  * Put the history entry selected in the list box into the host name
  * and port boxes above it, and keep the Conf in sync so「打开」can
  * use them. Entries with no recorded port leave the port box alone,
@@ -3020,8 +3057,26 @@ static void select_history_entry(struct sessionsaver_data *ssd,
                                  dlgparam *dlg, Conf *conf)
 {
     int i = dlg_listbox_index(ssd->listbox, dlg);
+    int id = i >= 0 ? dlg_listbox_getid(ssd->listbox, dlg, i) : -2;
+    int proto = conf_get_int(conf, CONF_protocol);
 
-    if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL)
+    /*
+     * cn: 选中目录行（含「..」返回行）时，把四个登录输入恢复初始默认
+     * 状态（2026-12-07 主人要求）。目录不是可连接目标，留着上一条会话
+     * 的主机/账号/密码只会让人浏览目录后误连到旧目标。串口模式同样
+     * 适用（清串口选择与波特率）。
+     */
+    if (i >= 0 && (CN_IS_FOLDER_ID(id) || id == CN_PARENT_ID)) {
+        if (cn_login_fields_dirty(conf)) {
+            cn_history_refilling = true;
+            cn_reset_login_fields(ssd, dlg, conf, proto);
+            cn_history_refilling = false;
+            refresh_session_buttons(ssd, dlg, conf);
+        }
+        return;
+    }
+
+    if (proto == PROT_SERIAL)
         return;
 
     /*
@@ -3033,7 +3088,6 @@ static void select_history_entry(struct sessionsaver_data *ssd,
     cn_history_refilling = true;
 
     if (i >= 0 && ssd->hostbox) {
-        int id = dlg_listbox_getid(ssd->listbox, dlg, i);
         if (id >= 0 && id < ssd->nhistory) {
             struct recent_conn *rc = &ssd->history[id];
             dlg_editbox_set(ssd->hostbox, dlg, rc->host);
