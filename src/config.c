@@ -1673,7 +1673,8 @@ struct sessionsaver_data {
     dlgcontrol *passbox;        /* cn: 「凭据（密码）」输入框 */
     dlgcontrol *listbox;
     dlgcontrol *savebutton, *delbutton;
-    dlgcontrol *resetbutton;    /* cn: 只重置表单填写（不动会话历史条目） */
+    dlgcontrol *resetbutton;    /* cn: 「清空↑」只重置表单填写（不动会话历史条目） */
+    dlgcontrol *initbutton;     /* cn: 「初始化」恢复软件默认配置 */
     dlgcontrol *logbutton;      /* cn: 本次连接记录会话日志（复选框） */
     dlgcontrol *savebutton2;    /* cn: 本次是否写入已保存会话（复选框，默认勾选） */
     dlgcontrol *loadkeybutton;  /* cn: 凭据框右侧的「载入密钥」 */
@@ -2124,6 +2125,45 @@ static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
         dlg_listbox_select(ssd->listbox, dlg, -1);
 
     refresh_session_buttons(ssd, dlg, conf);
+}
+
+/*
+ * cn: 「初始化」—— 一键恢复软件内置的默认配置（2026-12-07 主人要求）。
+ *
+ * 用一份不存在的会话名走 load_settings：注册表读不到任何值，所有项都
+ * 落到程序内置默认（含本分支调整过的新默认、默认高亮规则、调色板等），
+ * 但不影响已保存的「默认设置」—— 是否落盘仍由用户点「保存」决定。
+ *
+ * 历史会话、目录与密码槽位属于用户数据/一次性状态：历史与目录保留，
+ * 密码槽位、记录日志与「保存会话」两个一次性意图清零。重置后整框刷新，
+ * 连接类型回到默认 SSH。
+ */
+static void cn_restore_factory_defaults(struct sessionsaver_data *ssd,
+                                        dlgparam *dlg, Conf *conf)
+{
+    Conf *def = conf_new();
+
+    /* 不存在的会话名：load_settings 返回 false，但仍按默认值填满 Conf。 */
+    load_settings("cn-initialize-factory-defaults", def);
+    conf_copy_into(conf, def);
+    conf_free(def);
+
+    /* 一次性意图与回填状态清零。 */
+    cn_reset_log_request();
+    cn_reset_save_session_request();
+    serial_fallback_reset();
+    cmdline_set_password(NULL);
+    cn_password_cleared_by_user = false;
+    ssd->pass_plain = false;
+
+    /* 回到根层、清掉历史过滤词。 */
+    ssd->cur_folder[0] = '\0';
+    sfree(ssd->cn_filter);
+    ssd->cn_filter = NULL;
+
+    /* 整框按新 Conf 重读一遍：协议单选、串口配置、历史列表都会回位。 */
+    dlg_refresh(NULL, dlg);
+    dlg_update_apply_buttons(dlg);
 }
 
 /*
@@ -2673,7 +2713,7 @@ static void cn_ser_ui_sync(dlgparam *dlg)
 }
 
 /*
- * cn: 串口配置行的纵向锚点：第一行对齐右侧列表顶部的「重置填写」，
+ * cn: 串口配置行的纵向锚点：第一行对齐右侧列表顶部的「清空↑」，
  * 最后一行对齐列表底部的「删除」（位置由 dialog.c 的
  * cn_style_snapshot_buttons 钉好后再调 cn_serial_ui_reposition 重排）。
  * 中会话配置框里没有这些按钮时，退回在列表矩形内均分。
@@ -2702,7 +2742,7 @@ static void cn_ser_ui_anchors(struct sessionsaver_data *ssd, dlgparam *dlg,
             hdel = GetDlgItem(dlgwnd, b);
     }
 
-    /* 顶部是「重置填写」，底部是「删除」（无删除时退回新目录）。 */
+    /* 顶部是「清空↑」，底部是「删除」（无删除时退回新目录）。 */
     htop = hreset ? hreset : hnew;
     hbottom = hdel ? hdel : hnew;
 
@@ -3085,6 +3125,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
         { 0, "cn_btn_newfolder" },
         { 1, "cn_btn_delete" },
         { 2, "cn_btn_reset" },
+        { 7, "cn_btn_init" },
         { 3, "cn_btn_log" },
         { 5, "cn_btn_savesession" },
         /*
@@ -3113,6 +3154,7 @@ static void cn_tag_session_buttons(struct sessionsaver_data *ssd,
           case 0: ctrl = ssd->newfolderbutton; break;
           case 1: ctrl = ssd->delbutton; break;
           case 2: ctrl = ssd->resetbutton; break;
+          case 7: ctrl = ssd->initbutton; break;
           case 3: ctrl = ssd->logbutton; break;
           case 5: ctrl = ssd->savebutton2; break;
           case 4: ctrl = ssd->okbutton; break;
@@ -3894,7 +3936,7 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
             }
         } else if (ssd->resetbutton && ctrl == ssd->resetbutton) {
             /*
-             * cn: 「重置填写」—— 只把上方表单恢复到默认值，会话历史条目
+             * cn: 「清空↑」—— 只把上方表单恢复到默认值，会话历史条目
              * 本身一概不碰（不删、不改、不清空）。
              *
              * 串口模式下重置的是「串口配置」：波特率 9600、8 数据位、
@@ -4149,6 +4191,9 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                     refresh_session_buttons(ssd, dlg, conf);
                 }
             }
+        } else if (!ssd->midsession &&
+                   ssd->initbutton && ctrl == ssd->initbutton) {
+            cn_restore_factory_defaults(ssd, dlg, conf);
         } else if (!ssd->midsession &&
                    conf_get_int(conf, CONF_protocol) != PROT_SERIAL &&
                    ssd->newfolderbutton && ctrl == ssd->newfolderbutton) {
@@ -5927,14 +5972,23 @@ void setup_config_box(struct controlbox *b, bool midsession,
                                          HELPCTX(session_saved),
                                          sessionsaver_handler, P(ssd));
         ssd->delbutton->column = 1;
-        /* cn: 「重置填写」—— 只清空表单五项参数；会话历史条目一律不动。
-         * 按钮贴历史列表框底边（cn_style_snapshot_buttons 定位），
-         * 尺寸与删除键一致；字体小一号保证五个字完整显示。 */
-        ssd->resetbutton = ctrl_pushbutton(s, "重置填写", NO_SHORTCUT,
+        /* cn: 「清空↑」—— 只清空上方表单；会话历史条目一律不动。
+         * 具体像素位置由 cn_style_snapshot_buttons 钉到列表顶部。 */
+        ssd->resetbutton = ctrl_pushbutton(s, "清空↑", NO_SHORTCUT,
                                           HELPCTX(no_help),
                                           sessionsaver_handler, P(ssd));
         ssd->resetbutton->column = 1;
         ssd->resetbutton->button.cn_smallfont = true;
+        /*
+         * cn: 「初始化」—— 一键恢复软件内置的默认配置（2026-12-07
+         * 主人要求）。位置紧贴在「清空↑」下方，由 cn_style_snapshot_buttons
+         * 钉好；不改变已保存的历史会话，只重置当前正在编辑的配置。
+         */
+        ssd->initbutton = ctrl_pushbutton(s, "初始化", NO_SHORTCUT,
+                                          HELPCTX(no_help),
+                                          sessionsaver_handler, P(ssd));
+        ssd->initbutton->column = 1;
+        ssd->initbutton->button.cn_smallfont = true;
         /*
          * cn: 「记录日志」—— 一次性开关，只对本次连接生效。
          *
@@ -5943,8 +5997,8 @@ void setup_config_box(struct controlbox *b, bool midsession,
          * SetFocus(treeview) 抢走，蓝框消失后光看文字容易忽略状态；
          * 复选框自带勾选态，不依赖焦点也能一眼看出开没开。
          *
-         * 位置在「删除」正下方、「重置填写」上方（三者竖排在历史列表
-         * 右侧那一列，具体像素位置由 cn_style_snapshot_buttons 钉）。
+         * 位置在右侧按钮列的顶部「清空↑ / 初始化」与底部「新目录 /
+         * 删除」之间居中（具体像素位置由 cn_style_snapshot_buttons 钉）。
          * 勾选只改意图，不写 Conf、不点亮保存按钮 —— 这是「一次性」的
          * 全部含义，因此用自有 handler 而非 conf_checkbox_handler。
          */
@@ -5967,6 +6021,8 @@ void setup_config_box(struct controlbox *b, bool midsession,
         /* Disable the Delete button mid-session too, for UI consistency. */
         ssd->newfolderbutton = NULL;
         ssd->delbutton = NULL;
+        ssd->resetbutton = NULL;
+        ssd->initbutton = NULL;
         ssd->logbutton = NULL;
         ssd->savebutton2 = NULL;
     }

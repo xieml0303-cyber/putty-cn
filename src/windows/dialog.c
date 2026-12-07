@@ -175,11 +175,12 @@ static HWND cn_find_button(HWND hwnd, const char *prop, const char *label)
 
 static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
 {
-    HWND hdel, hinit, hlist = NULL, hlog, hlog2, hnew;
+    HWND hdel, hinit, hinit2 = NULL, hlist = NULL, hlog, hlog2, hnew;
     HWND h = 0;
 
     hdel = cn_find_button(hwnd, "cn_btn_delete", "删除");
-    hinit = cn_find_button(hwnd, "cn_btn_reset", "重置填写");
+    hinit = cn_find_button(hwnd, "cn_btn_reset", "清空↑");
+    hinit2 = cn_find_button(hwnd, "cn_btn_init", "初始化");
     hlog = cn_find_button(hwnd, "cn_btn_log", "记录日志");
     hlog2 = cn_find_button(hwnd, "cn_btn_savesession", "保存会话");
     hnew = cn_find_button(hwnd, "cn_btn_newfolder", "新目录");
@@ -199,21 +200,21 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
     }
 
     /* Balanced button size: a touch wider than the layout default so
-     * 重置填写 fits on one line (68 px), a touch shorter than the
+     * 清空↑ fits on one line (68 px), a touch shorter than the
      * standard height, and safely inside the group frame.
      *
      * cn: 「只做一次」的标记必须挂在按钮自身，不能挂对话框——切页会
      * 销毁并重建面板控件，但对话框 hwnd 不变，标记留在对话框上就会
      * 让重建出来的新按钮跳过这一步，宽度退回布局默认值（68→63），
-     * 于是「重置填写」四个字被截断。挂在按钮上，新按钮没有标记，
+     * 于是「清空↑」三个字被截断。挂在按钮上，新按钮没有标记，
      * 自然会重新调整一次；同一按钮被 repin 定时器重复调用时标记已
      * 存在，仍然幂等，不会越缩越小。
      *
      * cn: 复选框（hlog）不参与这套微调——它自带勾选方块，靠 +5/-2 的
      * 按钮式缩放只会把文字挤歪。它按布局给的原尺寸铺满该列即可。 */
     {
-        HWND btns[3] = { hnew, hdel, hinit };
-        for (int i = 0; i < 3; i++) {
+        HWND btns[4] = { hnew, hdel, hinit, hinit2 };
+        for (int i = 0; i < 4; i++) {
             RECT r;
             if (!btns[i])
                 continue;
@@ -230,7 +231,7 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
     }
 
     /*
-     * cn: 「重置填写」贴在历史列表顶，「新目录 / 删除」整体挪到列表底
+     * cn: 「清空↑ / 初始化」贴在历史列表顶，「新目录 / 删除」整体挪到列表底
      * （2026-12-07 主人要求与原来的上下位置对调）。
      */
     if (hlist) {
@@ -250,12 +251,24 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
         int init_bottom, block_top;
 
         /*
-         * 「重置填写」放到列表顶。
+         * 「清空↑」放到列表顶，「初始化」紧贴它下方 4px；两者共同构成
+         * 顶部按钮块，复选框排在顶部块与底部「新目录 / 删除」之间。
          */
         SetWindowPos(hinit, NULL, p2.x, p2.y + (rl.top - ri.top), 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
         init_bottom = p2.y + (rl.top - ri.top) +
             (ri.bottom - ri.top);
+        if (hinit2) {
+            RECT r2;
+            POINT p3;
+            GetWindowRect(hinit2, &r2);
+            p3.x = r2.left;
+            p3.y = r2.top;
+            ScreenToClient(hwnd, &p3);
+            SetWindowPos(hinit2, NULL, p3.x, init_bottom + 4, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER);
+            init_bottom += 4 + (r2.bottom - r2.top);
+        }
 
         /*
          * 「新目录 / 删除」放到列表底：删除贴列表底边，新目录压在它
@@ -278,7 +291,7 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
         }
         /*
          * cn: 「记录日志」和「保存会话」两个复选框作为一个整体排布在
-         * 「重置填写」与底部「新目录 / 删除」之间的空档里。
+         * 「清空↑ / 初始化」与底部「新目录 / 删除」之间的空档里。
          *
          * 关键：不要分别按空档算各自位置（那会把两框拆散，一个留在中段、
          * 一个掉到底部按钮行）。两框在布局系统里本就是同一列、上下紧邻，
@@ -322,7 +335,7 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
             }
             height = bottom - top;
 
-            /* 空档范围（客户区 y）：重置填写底 → 新目录/删除块顶。 */
+            /* 空档范围（客户区 y）：顶部按钮块底 → 新目录/删除块顶。 */
             slot_top = init_bottom + 4;
             slot_h = block_top - slot_top - 4;
             shift = slot_top + (slot_h - height) / 2 - top;
@@ -437,8 +450,8 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
          */
 
         /*
-         * cn: 右侧「新目录 / 重置填写」已钉到终态，串口配置下拉框按
-         * 这两个按钮重新对齐（首行对新目录、末行对重置填写）。
+         * cn: 右侧「清空↑ / 初始化」与底部「新目录 / 删除」已钉到终态，
+         * 串口配置下拉框按首尾按钮重新对齐（首行对清空↑、末行对删除）。
          */
         cn_serial_ui_reposition(dp);
     }
@@ -1644,7 +1657,8 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
             while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
                 wchar_t text[64];
                 GetWindowTextW(h, text, lenof(text));
-                if (cn_text_is(text, "重置填写"))
+                /* cn: 现在贴列表底边的是「删除」，用它判断是否还要重钉。 */
+                if (cn_text_is(text, "删除"))
                     cn_init = h;
             }
             if (cn_list && cn_init) {
