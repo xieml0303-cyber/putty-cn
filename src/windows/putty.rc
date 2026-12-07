@@ -2,7 +2,12 @@
 #include "putty-rc.h"
 
 #define APPNAME "PuTTY"
-#define APPDESC "SSH、Telnet、Rlogin 和 SUPDUP 客户端"
+/*
+ * cn: 任务栏图标右键菜单（跳转列表）里的应用名直接取这里的
+ * FileDescription，原来显示「SSH、Telnet、Rlogin 和 SUPDUP 客户端」。
+ * 主人要求改成 PuTTY（2026-12-07）。
+ */
+#define APPDESC "PuTTY"
 
 IDI_MAINICON ICON "putty.ico"
 IDI_CFGICON ICON "puttycfg.ico"
