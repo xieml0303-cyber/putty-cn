@@ -3022,7 +3022,8 @@ static void cn_hook_list_menu(struct sessionsaver_data *ssd, dlgparam *dlg)
  */
 static bool cn_login_fields_dirty(Conf *conf)
 {
-    const char *username = conf_get_str(conf, CONF_username);
+    /* username 是 STR_AMBI，必须走 _ambi 读取，conf_get_str 会断言。 */
+    const char *username = conf_get_str_ambi(conf, CONF_username, NULL);
 
     if (username && *username)
         return true;
