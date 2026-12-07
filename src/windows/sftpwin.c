@@ -4168,7 +4168,16 @@ static bool cn_confirm_save_build(HWND parent, const char *changes,
             d->icon_id = s->icon_id;
         }
     } else {
-        cb->changes = cn_parse_changes_text(listtxt);
+        /*
+         * cn: 反解必须用**未截断的原始文本**。
+         *
+         * listtxt 在字符串路径上已经被截成「前 3 行 + 一行 .......」，
+         * 省略行不带【】，解析器会跳过它 —— 结果 changes->n 只有 3，
+         * 结构化折叠逻辑误判「没超出上限」，永远不会补画省略行。
+         * 这正是「改动很多却只有三行、没有 .......」的根因：浮层能看
+         * 到全部（它直接用 changes），卡片里却没有省略提示。
+         */
+        cb->changes = cn_parse_changes_text(changes);
     }
     if (getenv("CN_CONFIRM_SAVE_DEBUG"))
         fprintf(stderr, "[cs] parsed %d change rows (structured=%d)\n",
@@ -11666,6 +11675,19 @@ void sftp_selftest_confirm_save(void)
 
         /* 4) 被折叠时必须挂浮层，且浮层文本含未显示的那几行。 */
         SW_CHECK(cb.tip.tip != NULL, "改动超三行时挂上了 tooltip");
+        /*
+         * cn: 字符串路径同样要按「项数上限」折叠。
+         *
+         * 这正是「改动项溢出却没有 ....... 行」的回归点：以前 cb->changes
+         * 反解自已截断的 listtxt，解析出的项数只有 3，折叠逻辑误判
+         * 「没超出」，draw_dots 永远为假。现在反解未截断的原文，这里
+         * 用 5 行样例把 3 项 + 省略行的结果锁死。
+         */
+        sw_report(fp, "  draw_n=%d draw_dots=%d\n",
+                  (int)cb.draw_n, (int)cb.draw_dots);
+        SW_CHECK(cb.draw_n == CN_CONFIRM_SAVE_MAX_ITEMS,
+                 "字符串路径按项数上限显示前三项");
+        SW_CHECK(cb.draw_dots, "字符串路径超出部分补「.......」行");
         SW_CHECK(cb.tip.text != NULL &&
                  wcsstr(cb.tip.text, L"窗口标题") &&
                  wcsstr(cb.tip.text, L"主机名"),
