@@ -363,6 +363,54 @@ static const PROPERTYKEY PKEY_Title = {
 static char putty_path[2048];
 
 /*
+ * cn: 「最近会话」条目的显示名（2026-12-07 主人要求）。
+ *
+ * 原来直接拿保存会话名（如 cntest51）当标题，看不出连的是哪台机器。
+ * 现在按会话配置显示连接目标：串口会话显示「串口」，网络会话显示
+ * 「主机:端口」（如 8.166.117.216:10022）；读不到配置（默认设置、
+ * 配置损坏）才退回会话名。调用方 sfree。
+ */
+static char *cn_jumplist_entry_title(const char *sessionname)
+{
+    settings_r *settings = open_settings_r(sessionname);
+    char *protocol, *host, *title;
+    int port;
+
+    if (!settings)
+        return dupstr(sessionname);
+
+    protocol = read_setting_s(settings, "Protocol");
+    host = read_setting_s(settings, "HostName");
+    port = read_setting_i(settings, "PortNumber", 0);
+    close_settings_r(settings);
+
+    if (protocol && !strcmp(protocol, "serial")) {
+        sfree(protocol);
+        sfree(host);
+        return dupstr("串口");
+    }
+
+    if (host && *host) {
+        if (port <= 0) {
+            /* 会话里没存端口时，按协议给常见默认值 */
+            if (protocol && !strcmp(protocol, "telnet"))
+                port = 23;
+            else if (protocol && !strcmp(protocol, "rlogin"))
+                port = 513;
+            else
+                port = 22;
+        }
+        title = dupprintf("%s:%d", host, port);
+    } else {
+        title = dupstr(sessionname);
+    }
+
+    sfree(protocol);
+    sfree(host);
+    return title;
+}
+
+/*
  * Function to make an IShellLink describing a particular PuTTY
  * command. If 'appname' is null, the command run will be the one
  * returned by GetModuleFileName, i.e. our own executable; if it's
@@ -378,11 +426,13 @@ static char putty_path[2048];
  * sessionname), and launch another app using e.g.
  * make_shell_link("puttygen.exe", NULL).
  */
-static IShellLink *make_shell_link(const char *appname,
-                                   const char *sessionname)
+static IShellLink *make_link(const char *appname,
+                             const char *arguments,
+                             const char *title,
+                             const char *description)
 {
     IShellLink *ret;
-    char *app_path, *param_string, *desc_string;
+    char *app_path;
     IPropertyStore *pPS;
     PROPVARIANT pv;
 
@@ -416,16 +466,6 @@ static IShellLink *make_shell_link(const char *appname,
         app_path = dupstr(putty_path);
     }
 
-    /* Check if this is a valid session, otherwise don't add. */
-    if (sessionname) {
-        settings_r *psettings_tmp = open_settings_r(sessionname);
-        if (!psettings_tmp) {
-            sfree(app_path);
-            return NULL;
-        }
-        close_settings_r(psettings_tmp);
-    }
-
     /* Create the new item. */
     if (!SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL,
                                     CLSCTX_INPROC_SERVER,
@@ -436,51 +476,114 @@ static IShellLink *make_shell_link(const char *appname,
 
     /* Set path, parameters, icon and description. */
     ret->lpVtbl->SetPath(ret, app_path);
-
-    if (sessionname) {
-        /* The leading space is reported to work around a Windows 10
-         * behaviour change in which an argument string starting with
-         * '@' causes the SetArguments method to silently do the wrong
-         * thing. */
-        param_string = dupcat(" @", sessionname);
-    } else {
-        param_string = dupstr("");
-    }
-    ret->lpVtbl->SetArguments(ret, param_string);
-    sfree(param_string);
-
-    if (sessionname) {
-        desc_string = dupcat("连接到 PuTTY 会话 '", sessionname, "'");
-    } else {
-        assert(appname);
-        desc_string = dupprintf("Run %.*s",
-                                (int)strcspn(appname, "."), appname);
-    }
-    ret->lpVtbl->SetDescription(ret, desc_string);
-    sfree(desc_string);
-
+    ret->lpVtbl->SetArguments(ret, arguments ? arguments : "");
+    ret->lpVtbl->SetDescription(ret, description ? description : "");
     ret->lpVtbl->SetIconLocation(ret, app_path, 0);
 
     /* To set the link title, we require the property store of the link. */
     if (SUCCEEDED(ret->lpVtbl->QueryInterface(ret,
                                               COMPTR(IPropertyStore, &pPS)))) {
+        /*
+         * cn: 标题用宽字符写入，避免「串口」这类中文在 GBK 系统上乱码。
+         */
         PropVariantInit(&pv);
-        pv.vt = VT_LPSTR;
-        if (sessionname) {
-            pv.pszVal = dupstr(sessionname);
-        } else {
-            assert(appname);
-            pv.pszVal = dupprintf("Run %.*s",
-                                  (int)strcspn(appname, "."), appname);
-        }
+        pv.vt = VT_LPWSTR;
+        pv.pwszVal = dup_mb_to_wc(CP_UTF8, title ? title : "");
         pPS->lpVtbl->SetValue(pPS, &PKEY_Title, &pv);
-        sfree(pv.pszVal);
+        sfree(pv.pwszVal);
         pPS->lpVtbl->Commit(pPS);
         pPS->lpVtbl->Release(pPS);
     }
 
     sfree(app_path);
 
+    return ret;
+}
+
+static IShellLink *make_shell_link(const char *appname,
+                                   const char *sessionname)
+{
+    IShellLink *ret;
+    char *param_string, *desc_string, *title;
+    settings_r *psettings_tmp;
+
+    /* Check if this is a valid session, otherwise don't add. */
+    if (sessionname) {
+        psettings_tmp = open_settings_r(sessionname);
+        if (!psettings_tmp)
+            return NULL;
+        close_settings_r(psettings_tmp);
+
+        /* The leading space is reported to work around a Windows 10
+         * behaviour change in which an argument string starting with
+         * '@' causes the SetArguments method to silently do the wrong
+         * thing. */
+        param_string = dupcat(" @", sessionname);
+        desc_string = dupcat("连接到 PuTTY 会话 '", sessionname, "'");
+        /*
+         * cn: 标题按连接目标显示（串口 / 主机:端口），见
+         * cn_jumplist_entry_title。
+         */
+        title = cn_jumplist_entry_title(sessionname);
+    } else {
+        assert(appname);
+        param_string = dupstr("");
+        desc_string = dupprintf("Run %.*s",
+                                (int)strcspn(appname, "."), appname);
+        title = dupstr(desc_string);
+    }
+
+    ret = make_link(appname, param_string, title, desc_string);
+
+    sfree(param_string);
+    sfree(desc_string);
+    sfree(title);
+    return ret;
+}
+
+/*
+ * cn: 用最近连接历史生成跳转条目（2026-12-07 主人要求）。
+ *
+ * 配置窗口「已保存的会话」列的是最近连接过的目标（主机 + 端口），
+ * 这里把它们映射进任务栏的「最近会话」：标题显示「主机:端口」，
+ * 点开直接按该协议发起连接。串口历史不在这份列表里（见
+ * config.c 的注释），串口条目由保存会话分支负责显示为「串口」。
+ */
+static IShellLink *make_recent_link(const struct recent_conn *rc)
+{
+    IShellLink *ret;
+    const char *flag;
+    char *target, *args, *title, *desc;
+
+    switch (rc->protocol) {
+      case PROT_TELNET: flag = "-telnet"; break;
+      case PROT_RAW:    flag = "-raw";    break;
+      default:          flag = "-ssh";    break;
+    }
+
+    if (rc->username && *rc->username)
+        target = dupprintf("%s@%s", rc->username, rc->host);
+    else
+        target = dupstr(rc->host);
+
+    if (rc->port > 0)
+        args = dupprintf("%s %s -P %d", flag, target, rc->port);
+    else
+        args = dupprintf("%s %s", flag, target);
+
+    if (rc->port > 0)
+        title = dupprintf("%s:%d", rc->host, rc->port);
+    else
+        title = dupstr(rc->host);
+
+    desc = dupprintf("连接到 %s", title);
+
+    ret = make_link(NULL, args, title, desc);
+
+    sfree(target);
+    sfree(args);
+    sfree(title);
+    sfree(desc);
     return ret;
 }
 
@@ -491,6 +594,13 @@ static void update_jumplist_from_registry(void)
     UINT num_items;
     int jumplist_counter;
     UINT nremoved;
+    /*
+     * cn: 已加入条目的标题，用于去重 —— 最近连接历史与保存会话可能
+     * 指向同一台主机，标题一样时只保留前面的历史条目。
+     */
+    char *added[MAX_JUMPLIST_ITEMS];
+    int nadded = 0;
+    int ai;
 
     /* Variables used by the cleanup code must be initialised to NULL,
      * so that we don't try to free or release them if they were never
@@ -536,14 +646,67 @@ static void update_jumplist_from_registry(void)
         goto cleanup;
 
     /*
+     * cn: 先把「最近连接历史」映射进「最近会话」（2026-12-07 主人要求）。
+     *
+     * 配置窗口「已保存的会话」列的就是这些目标（主机 + 端口），标题
+     * 与那边保持一致，点开直接按该协议发起连接。串口历史不在其中，
+     * 串口条目由下面的保存会话分支显示为「串口」。
+     */
+    jumplist_counter = 0;
+    {
+        int nconns = 0, ci;
+        struct recent_conn *conns = get_recent_conns(&nconns);
+
+        for (ci = 0;
+             ci < nconns &&
+             jumplist_counter < min(MAX_JUMPLIST_ITEMS, (int)num_items);
+             ci++) {
+            char *title;
+
+            if (!conns[ci].host || !conns[ci].host[0])
+                continue;
+            link = make_recent_link(&conns[ci]);
+            if (!link)
+                continue;
+
+            title = conns[ci].port > 0
+                ? dupprintf("%s:%d", conns[ci].host, conns[ci].port)
+                : dupstr(conns[ci].host);
+            collection->lpVtbl->AddObject(collection, link);
+            link->lpVtbl->Release(link);
+            link = NULL;
+            jumplist_counter++;
+            if (nadded < MAX_JUMPLIST_ITEMS)
+                added[nadded++] = title;
+            else
+                sfree(title);
+        }
+        free_recent_conns(conns, nconns);
+    }
+
+    /*
      * Go through the jump list entries from the registry and add each
      * one to the collection.
      */
     pjumplist_reg_entries = get_jumplist_registry_entries();
     piterator = pjumplist_reg_entries;
-    jumplist_counter = 0;
     while (*piterator != '\0' &&
            (jumplist_counter < min(MAX_JUMPLIST_ITEMS, (int) num_items))) {
+        char *title = cn_jumplist_entry_title(piterator);
+        bool dup = false;
+
+        /* cn: 与上面历史条目同目标时跳过，避免菜单出现两条一样的地址。 */
+        for (ai = 0; ai < nadded; ai++)
+            if (!strcmp(added[ai], title)) {
+                dup = true;
+                break;
+            }
+        if (dup) {
+            sfree(title);
+            piterator += strlen(piterator) + 1;
+            continue;
+        }
+
         link = make_shell_link(NULL, piterator);
         if (link) {
             UINT i;
@@ -571,15 +734,25 @@ static void update_jumplist_from_registry(void)
             if (!found) {
                 collection->lpVtbl->AddObject(collection, link);
                 jumplist_counter++;
+                if (nadded < MAX_JUMPLIST_ITEMS)
+                    added[nadded++] = title;
+                else
+                    sfree(title);
+            } else {
+                sfree(title);
             }
 
             link->lpVtbl->Release(link);
             link = NULL;
+        } else {
+            sfree(title);
         }
         piterator += strlen(piterator) + 1;
     }
     sfree(pjumplist_reg_entries);
     pjumplist_reg_entries = NULL;
+    for (ai = 0; ai < nadded; ai++)
+        sfree(added[ai]);
 
     /*
      * Get the array form of the collection we've just constructed,
@@ -691,6 +864,19 @@ void clear_jumplist(void)
         pCDL->lpVtbl->Release(pCDL);
     }
 
+}
+
+/*
+ * cn: 按当前注册表条目重建「最近会话」跳转列表（2026-12-07）。
+ *
+ * 条目标题现在取自会话配置（串口 / 主机:端口），配置改了、或者换了
+ * 机器，旧标题就过时了。程序启动时重建一次，保证右键菜单与保存的
+ * 会话一致；用户手动从列表中删掉的条目由 BeginList 的 pRemoved 过滤，
+ * 不会复活。
+ */
+void refresh_jumplist(void)
+{
+    update_jumplist_from_registry();
 }
 
 /* Adds a saved session to the Windows 7 jumplist. */

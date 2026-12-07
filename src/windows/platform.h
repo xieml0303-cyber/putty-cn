@@ -810,6 +810,8 @@ extern const struct BackendVtable serial_backend;
 void add_session_to_jumplist(const char * const sessionname);
 void remove_session_from_jumplist(const char * const sessionname);
 void clear_jumplist(void);
+/* cn: 按注册表条目重建「最近会话」（启动时调用，踢掉过时标题）。 */
+void refresh_jumplist(void);
 bool set_explicit_app_user_model_id(void);
 
 /*

@@ -8,3 +8,4 @@
 void add_session_to_jumplist(const char * const sessionname) {}
 void remove_session_from_jumplist(const char * const sessionname) {}
 void clear_jumplist(void) {}
+void refresh_jumplist(void) {}

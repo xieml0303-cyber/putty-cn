@@ -7,6 +7,7 @@
 #include <limits.h>
 
 #include "putty.h"
+#include "storage.h"
 
 #define SERIAL_MAX_BACKLOG 4096
 
@@ -197,6 +198,58 @@ static char *serial_configure(Serial *serial, HANDLE serport, Conf *conf)
 }
 
 /*
+ * cn: 直接连接串口时自动匹配本机可用端口（2026-12-07 主人要求）。
+ *
+ * 会话里保存的串口（例如 COM3）换机器、或 USB 转串口没插时就不存在，
+ * 直接连接（含任务栏「最近会话」里的「串口」）会失败。这里复用配置框
+ * 填充端口列表的同一套优先级：保存的物理口还在就原样用；否则优先
+ * 第一个物理口，没有物理口再退回第一个可用端口（蓝牙虚拟口）。
+ *
+ * 返回 NULL 表示不需要替换（保存的端口有效，或本机枚举不到端口）。
+ * 返回的字符串由调用方 sfree。
+ */
+static char *cn_serial_auto_pick(const char *saved)
+{
+    int nports = 0, i;
+    char **ports;
+    char *chosen = NULL;
+
+    ports = get_serial_ports(&nports);
+    if (nports <= 0) {
+        free_serial_ports(ports, nports);
+        return NULL;
+    }
+
+    if (saved && *saved) {
+        for (i = 0; i < nports; i++) {
+            if (!strcmp(ports[i], saved)) {
+                /*
+                 * 保存的端口还在：物理口直接用；蓝牙虚拟口若有物理口
+                 * 可用则让位 —— 与配置框的规则保持一致。
+                 */
+                if (!serial_port_is_bluetooth(saved)) {
+                    free_serial_ports(ports, nports);
+                    return NULL;
+                }
+                break;
+            }
+        }
+    }
+
+    for (i = 0; i < nports; i++) {
+        if (!serial_port_is_bluetooth(ports[i])) {
+            chosen = dupstr(ports[i]);
+            break;
+        }
+    }
+    if (!chosen)
+        chosen = dupstr(ports[0]);
+
+    free_serial_ports(ports, nports);
+    return chosen;
+}
+
+/*
  * Called to set up the serial connection.
  *
  * Returns an error message, or NULL on success.
@@ -213,6 +266,7 @@ static char *serial_init(const BackendVtable *vt, Seat *seat,
     HANDLE serport;
     char *err;
     char *serline;
+    char *cn_picked = NULL;
 
     /* No local authentication phase in this protocol */
     seat_set_trust_status(seat, false);
@@ -230,6 +284,13 @@ static char *serial_init(const BackendVtable *vt, Seat *seat,
     serial->logctx = logctx;
 
     serline = conf_get_str(conf, CONF_serline);
+    /*
+     * cn: 保存的串口不存在时自动匹配本机端口（优先物理口），见
+     * cn_serial_auto_pick。只影响本次连接，不回写配置。
+     */
+    cn_picked = cn_serial_auto_pick(serline);
+    if (cn_picked)
+        serline = cn_picked;
     logeventf(serial->logctx, "Opening serial device %s", serline);
 
     /*
@@ -263,14 +324,17 @@ static char *serial_init(const BackendVtable *vt, Seat *seat,
         err = dupprintf("Opening '%s': %s",
                         serfilename, win_strerror(GetLastError()));
         sfree(serfilename);
+        sfree(cn_picked);
         return err;
     }
 
     sfree(serfilename);
 
     err = serial_configure(serial, serport, conf);
-    if (err)
+    if (err) {
+        sfree(cn_picked);
         return err;
+    }
 
     serial->port = serport;
     serial->out = handle_output_new(serport, serial_sentdata, serial,
@@ -281,6 +345,7 @@ static char *serial_init(const BackendVtable *vt, Seat *seat,
                                   HANDLE_FLAG_UNITBUFFER);
 
     *realhost = dupstr(serline);
+    sfree(cn_picked);
 
     /*
      * Specials are always available.
