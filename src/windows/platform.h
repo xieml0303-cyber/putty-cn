@@ -695,6 +695,13 @@ void win_setup_config_box(struct controlbox *b, HWND *hwndp, bool has_help,
  */
 void defuse_showwindow(void);
 bool do_config(Conf *);
+/*
+ * cn: 会话页「串口配置」的原生下拉框（config.c 实现）。dialog.c 在
+ * WM_COMMAND 里把下拉框通知转给 cn_serial_ui_command；切页销毁面板
+ * 控件之前调用 cn_serial_ui_leave 收走这些不属于 ctrlbox 的窗口。
+ */
+bool cn_serial_ui_command(dlgparam *dp, WPARAM wparam, LPARAM lparam);
+void cn_serial_ui_leave(void);
 bool do_reconfig(HWND, Conf *, int, void (*)(void *), void *);
 void showeventlog(HWND);
 void showabout(HWND);

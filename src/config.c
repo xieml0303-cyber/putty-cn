@@ -2168,29 +2168,34 @@ static void cn_set_saved_group_title(dlgparam *dlg, bool serial)
 /*
  * cn: 串口模式下面板形态切换（2026-12-07 主人要求）。
  *
- * 「已保存的会话」组框改名「串口配置」，列表内容由 refresh_history 换成
- * 串口参数；「新目录 / 删除 / 保存会话」只对历史条目有意义，串口模式下
- * 一并隐藏。切回 SSH / Telnet 时全部恢复。
+ * 「已保存的会话」组框改名「串口配置」；历史列表框隐藏，在原位置盖上
+ * 5 行「标签 + 下拉框」（原生 ComboBox），右侧按钮/复选框保持原样。
+ * 切回 SSH / Telnet 时销毁下拉框、恢复历史列表。
  */
+static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg);
+static void cn_ser_ui_sync(dlgparam *dlg);
+
 static void cn_sync_serial_ui(struct sessionsaver_data *ssd, dlgparam *dlg,
                               bool serial)
 {
+    HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
+    HWND listwnd = NULL;
+    int base = ssd->listbox ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
+
     cn_set_saved_group_title(dlg, serial);
 
-    if (ssd->newfolderbutton) {
-        int id = dlg_get_ctrl_base_id(dlg, ssd->newfolderbutton);
-        if (id >= 0)
-            dlg_set_ctrl_visible(dlg, id, !serial);
-    }
-    if (ssd->delbutton) {
-        int id = dlg_get_ctrl_base_id(dlg, ssd->delbutton);
-        if (id >= 0)
-            dlg_set_ctrl_visible(dlg, id, !serial);
-    }
-    if (ssd->savebutton2) {
-        int id = dlg_get_ctrl_base_id(dlg, ssd->savebutton2);
-        if (id >= 0)
-            dlg_set_ctrl_visible(dlg, id, !serial);
+    if (base >= 0 && dlgwnd)
+        listwnd = GetDlgItem(dlgwnd, base + 1);
+
+    if (serial) {
+        if (listwnd)
+            ShowWindow(listwnd, SW_HIDE);
+        cn_ser_ui_create(ssd, dlg);
+        cn_ser_ui_sync(dlg);
+    } else {
+        cn_serial_ui_leave();
+        if (listwnd)
+            ShowWindow(listwnd, SW_SHOW);
     }
 }
 
@@ -2222,6 +2227,13 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
      */
     bool creds_ready = ssh && session_ssh_creds_filled(conf);
 
+    /*
+     * cn: 串口模式先把列表区换成「串口配置」下拉框（中会话配置框也适用）。
+     * 必须在 midsession 提前返回之前处理，否则串口会话的「更改设置」
+     * 会看到一张被清空的旧列表。
+     */
+    cn_sync_serial_ui(ssd, dlg, serial);
+
     if (ssd->midsession)
         return;
 
@@ -2239,13 +2251,6 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
         /* 按钮本身只要目标填了就可以点，与认证方式无关。 */
         set_button_muted(dlg, ssd->loadkeybutton, !filled);
     }
-
-    /*
-     * cn: 串口模式下把「已保存的会话」整块切成「串口配置」：组框改名、
-     * 目录/删除/保存会话这些只对历史条目有意义的控件隐藏。列表内容由
-     * refresh_history 负责切换，这里只管标题与按钮可见性。
-     */
-    cn_sync_serial_ui(ssd, dlg, serial);
 
     /*
      * cn: 「记录日志」复选框的勾选态跟着意图走。
@@ -2412,23 +2417,25 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
 #define CN_PARENT_ID        (-1)
 
 /*
- * cn: 串口配置列表的行 id（2026-12-07）。
+ * cn: 串口配置下拉框（2026-12-07 主人要求，改用图 2 那种「标签 + 下拉框」）。
  *
- * 串口模式下，「已保存的会话」整块换成「串口配置」，同一个列表框逐行
- * 显示波特率/数据位/停止位/校验位/流控制。行 id 用一段远离会话下标
- * （>=0）、目录（<=-1000）与「..」（-1）的正数区，三套判断互不干扰。
+ * 串口模式下，「已保存的会话」整块换成「串口配置」：原历史列表框隐藏，
+ * 在原位置盖 5 行原生 ComboBox；右侧的按钮/复选框保持原样不动。
  */
-#define CN_SER_ROW_BASE     100000
-#define CN_SER_ROW_BAUD     0
-#define CN_SER_ROW_DATABITS 1
-#define CN_SER_ROW_STOPBITS 2
-#define CN_SER_ROW_PARITY   3
-#define CN_SER_ROW_FLOW     4
-#define CN_SER_ROW_COUNT    5
-#define CN_SER_ROW_ID(r)    (CN_SER_ROW_BASE + (r))
-#define CN_SER_ROW_INDEX(id) ((id) - CN_SER_ROW_BASE)
-#define CN_IS_SER_ROW_ID(id) \
-    ((id) >= CN_SER_ROW_BASE && (id) < CN_SER_ROW_BASE + CN_SER_ROW_COUNT)
+#define CN_SER_CTRL_BAUD     0
+#define CN_SER_CTRL_DATABITS 1
+#define CN_SER_CTRL_STOPBITS 2
+#define CN_SER_CTRL_PARITY   3
+#define CN_SER_CTRL_FLOW     4
+#define CN_SER_CTRL_COUNT    5
+/*
+ * 下拉框的窗口 id。避开 winctrl 分配的 id 区间，dialog.c 在 WM_COMMAND
+ * 里先按这段 id 判断，命中就交给 config.c 处理。
+ */
+#define CN_SER_CTRL_ID_BASE  0x7D00
+
+static HWND cn_ser_label[CN_SER_CTRL_COUNT];
+static HWND cn_ser_combo[CN_SER_CTRL_COUNT];
 
 /*
  * cn: listbox 是 ANSI 控件，但本程序的 manifest 声明了
@@ -2516,59 +2523,63 @@ static void cn_history_invalidate(struct sessionsaver_data *ssd)
 }
 
 /*
- * cn: 串口参数的显示名。停止位在 Conf 里以「半个位」为单位存储
- * （2=1、3=1.5、4=2），其余枚举直接映射中文。
+ * cn: 串口配置下拉框的选项表。停止位在 Conf 里以「半个位」为单位
+ * （2=1、3=1.5、4=2）。
  */
-static const char *cn_serial_databits_label(int v)
-{
-    switch (v) {
-      case 5: return "5";
-      case 6: return "6";
-      case 7: return "7";
-      default: return "8";
-    }
-}
+struct cn_ser_choice {
+    int value;
+    const char *label;
+};
 
-static const char *cn_serial_stopbits_label(int half)
-{
-    switch (half) {
-      case 3: return "1.5";
-      case 4: return "2";
-      default: return "1";
-    }
-}
+static const struct cn_ser_choice cn_ser_baud_choices[] = {
+    {1200, "1200"}, {2400, "2400"}, {4800, "4800"}, {9600, "9600"},
+    {19200, "19200"}, {38400, "38400"}, {57600, "57600"},
+    {115200, "115200"}, {230400, "230400"}, {460800, "460800"},
+    {921600, "921600"},
+};
+static const struct cn_ser_choice cn_ser_databits_choices[] = {
+    {5, "5"}, {6, "6"}, {7, "7"}, {8, "8"},
+};
+static const struct cn_ser_choice cn_ser_stopbits_choices[] = {
+    {2, "1"}, {3, "1.5"}, {4, "2"},
+};
+static const struct cn_ser_choice cn_ser_parity_choices[] = {
+    {SER_PAR_NONE, "无"}, {SER_PAR_ODD, "奇校验"},
+    {SER_PAR_EVEN, "偶校验"}, {SER_PAR_MARK, "Mark"},
+    {SER_PAR_SPACE, "Space"},
+};
+static const struct cn_ser_choice cn_ser_flow_choices[] = {
+    {SER_FLOW_NONE, "无"}, {SER_FLOW_XONXOFF, "XON/XOFF"},
+    {SER_FLOW_RTSCTS, "RTS/CTS"}, {SER_FLOW_DSRDTR, "DSR/DTR"},
+};
 
-static const char *cn_serial_parity_label(int v)
-{
-    switch (v) {
-      case SER_PAR_ODD: return "奇校验";
-      case SER_PAR_EVEN: return "偶校验";
-      case SER_PAR_MARK: return "Mark";
-      case SER_PAR_SPACE: return "Space";
-      default: return "无";
-    }
-}
+#define CN_SER_NCHOICES(a) ((int)lenof(a))
 
-static const char *cn_serial_flow_label(int v)
-{
-    switch (v) {
-      case SER_FLOW_XONXOFF: return "XON/XOFF";
-      case SER_FLOW_RTSCTS: return "RTS/CTS";
-      case SER_FLOW_DSRDTR: return "DSR/DTR";
-      default: return "无";
-    }
-}
+static const struct cn_ser_choice *const cn_ser_choices[CN_SER_CTRL_COUNT] = {
+    cn_ser_baud_choices, cn_ser_databits_choices, cn_ser_stopbits_choices,
+    cn_ser_parity_choices, cn_ser_flow_choices,
+};
+static const int cn_ser_choice_count[CN_SER_CTRL_COUNT] = {
+    CN_SER_NCHOICES(cn_ser_baud_choices),
+    CN_SER_NCHOICES(cn_ser_databits_choices),
+    CN_SER_NCHOICES(cn_ser_stopbits_choices),
+    CN_SER_NCHOICES(cn_ser_parity_choices),
+    CN_SER_NCHOICES(cn_ser_flow_choices),
+};
+static const char *const cn_ser_row_label[CN_SER_CTRL_COUNT] = {
+    "波特率", "数据位", "停止位", "校验位", "流控制",
+};
 
 static int cn_serial_current_value(Conf *conf, int row)
 {
     switch (row) {
-      case CN_SER_ROW_BAUD:
+      case CN_SER_CTRL_BAUD:
         return conf_get_int(conf, CONF_serspeed);
-      case CN_SER_ROW_DATABITS:
+      case CN_SER_CTRL_DATABITS:
         return conf_get_int(conf, CONF_serdatabits);
-      case CN_SER_ROW_STOPBITS:
+      case CN_SER_CTRL_STOPBITS:
         return conf_get_int(conf, CONF_serstopbits);
-      case CN_SER_ROW_PARITY:
+      case CN_SER_CTRL_PARITY:
         return conf_get_int(conf, CONF_serparity);
       default:
         return conf_get_int(conf, CONF_serflow);
@@ -2578,85 +2589,201 @@ static int cn_serial_current_value(Conf *conf, int row)
 static void cn_serial_set_value(Conf *conf, int row, int value)
 {
     switch (row) {
-      case CN_SER_ROW_BAUD:
+      case CN_SER_CTRL_BAUD:
         conf_set_int(conf, CONF_serspeed, value);
         break;
-      case CN_SER_ROW_DATABITS:
+      case CN_SER_CTRL_DATABITS:
         conf_set_int(conf, CONF_serdatabits, value);
         break;
-      case CN_SER_ROW_STOPBITS:
+      case CN_SER_CTRL_STOPBITS:
         conf_set_int(conf, CONF_serstopbits, value);
         break;
-      case CN_SER_ROW_PARITY:
+      case CN_SER_CTRL_PARITY:
         conf_set_int(conf, CONF_serparity, value);
         break;
-      case CN_SER_ROW_FLOW:
+      case CN_SER_CTRL_FLOW:
         conf_set_int(conf, CONF_serflow, value);
         break;
     }
 }
 
+static void cn_ser_ui_sync(dlgparam *dlg);
+
 /*
- * cn: 串口模式下把列表框填成 5 行参数（左侧名称、右侧当前值）。复用
- * 历史列表的两列绘制（hostportcols），单击由 select_history_entry 弹
- * 可选值菜单。
+ * cn: 销毁串口配置下拉框（切回网络协议、离开会话页或关窗时）。
  */
-static void cn_fill_serial_settings(struct sessionsaver_data *ssd,
-                                    dlgparam *dlg, int want_id)
+void cn_serial_ui_leave(void)
+{
+    int i;
+
+    for (i = 0; i < CN_SER_CTRL_COUNT; i++) {
+        if (cn_ser_combo[i]) {
+            DestroyWindow(cn_ser_combo[i]);
+            cn_ser_combo[i] = NULL;
+        }
+        if (cn_ser_label[i]) {
+            DestroyWindow(cn_ser_label[i]);
+            cn_ser_label[i] = NULL;
+        }
+    }
+}
+
+/*
+ * cn: 把 Conf 里的当前值反映到下拉框（值不在预设表里时，波特率追加
+ * 一项自定义值，避免顶部手填的奇数波特率在下拉框里显示空白）。
+ */
+static void cn_ser_ui_sync(dlgparam *dlg)
 {
     Conf *conf = (Conf *)dlg->data;
-    int row, sel_row = -1;
-    int keep = want_id;
+    int i;
 
-    if (keep == CN_NO_SELECT) {
-        int cur = dlg_listbox_index(ssd->listbox, dlg);
-        if (cur >= 0)
-            keep = dlg_listbox_getid(ssd->listbox, dlg, cur);
-    }
+    if (!conf)
+        return;
 
-    dlg_update_start(ssd->listbox, dlg);
-    dlg_listbox_clear(ssd->listbox, dlg);
+    for (i = 0; i < CN_SER_CTRL_COUNT; i++) {
+        int value, j, sel = -1;
 
-    for (row = 0; row < CN_SER_ROW_COUNT; row++) {
-        char *text = NULL;
-
-        switch (row) {
-          case CN_SER_ROW_BAUD:
-            text = dupprintf("波特率\t%d",
-                             conf_get_int(conf, CONF_serspeed));
-            break;
-          case CN_SER_ROW_DATABITS:
-            text = dupprintf("数据位\t%s",
-                             cn_serial_databits_label(
-                                 conf_get_int(conf, CONF_serdatabits)));
-            break;
-          case CN_SER_ROW_STOPBITS:
-            text = dupprintf("停止位\t%s",
-                             cn_serial_stopbits_label(
-                                 conf_get_int(conf, CONF_serstopbits)));
-            break;
-          case CN_SER_ROW_PARITY:
-            text = dupprintf("校验位\t%s",
-                             cn_serial_parity_label(
-                                 conf_get_int(conf, CONF_serparity)));
-            break;
-          case CN_SER_ROW_FLOW:
-            text = dupprintf("流控制\t%s",
-                             cn_serial_flow_label(
-                                 conf_get_int(conf, CONF_serflow)));
-            break;
+        if (!cn_ser_combo[i] || !IsWindow(cn_ser_combo[i]))
+            continue;
+        value = cn_serial_current_value(conf, i);
+        for (j = 0; j < cn_ser_choice_count[i]; j++)
+            if (cn_ser_choices[i][j].value == value) {
+                sel = j;
+                break;
+            }
+        if (sel < 0 && i == CN_SER_CTRL_BAUD) {
+            char buf[16];
+            wchar_t *w;
+            sprintf(buf, "%d", value);
+            w = dup_mb_to_wc(CP_UTF8, buf);
+            sel = (int)SendMessageW(cn_ser_combo[i], CB_ADDSTRING, 0,
+                                    (LPARAM)w);
+            sfree(w);
         }
+        SendMessageW(cn_ser_combo[i], CB_SETCURSEL, (WPARAM)sel, 0);
+    }
+}
 
-        dlg_listbox_addwithid(ssd->listbox, dlg, text, CN_SER_ROW_ID(row));
-        if (CN_SER_ROW_ID(row) == keep && sel_row < 0)
-            sel_row = row;
-        sfree(text);
+/*
+ * cn: 在隐藏的历史列表框区域上创建 5 行「标签 + 下拉框」。
+ *
+ * 这些是原生 ComboBox，不属于 ctrlbox 布局体系（布局高度仍是原列表框
+ * 的高度），因此按列表框的实际矩形手动摆放；创建后随页面切换销毁，
+ * 离开会话页时由 dialog.c 调 cn_serial_ui_leave() 收走。
+ */
+static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg)
+{
+    HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
+    HWND listwnd;
+    RECT lr;
+    HFONT font;
+    int base, i;
+
+    if (cn_ser_combo[0] && IsWindow(cn_ser_combo[0]) &&
+        cn_ser_label[0] && IsWindow(cn_ser_label[0]))
+        return;                   /* 已经建好 */
+    /* 上个对话框关掉后遗留的句柄在这里一并清掉。 */
+    cn_serial_ui_leave();
+    if (!ssd || !ssd->listbox || !dlgwnd)
+        return;
+    base = dlg_get_ctrl_base_id(dlg, ssd->listbox);
+    if (base < 0)
+        return;
+    listwnd = GetDlgItem(dlgwnd, base + 1);
+    if (!listwnd || !GetWindowRect(listwnd, &lr))
+        return;
+    MapWindowPoints(NULL, dlgwnd, (POINT *)&lr, 2);
+
+    font = (HFONT)SendMessageW(listwnd, WM_GETFONT, 0, 0);
+    if (!font)
+        font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+
+    for (i = 0; i < CN_SER_CTRL_COUNT; i++) {
+        int rowtop = lr.top + i * (lr.bottom - lr.top) / CN_SER_CTRL_COUNT;
+        int rowbot = lr.top + (i + 1) * (lr.bottom - lr.top) /
+            CN_SER_CTRL_COUNT;
+        int combo_w = 150;
+        int label_w = (lr.right - lr.left) - combo_w - 24;
+        wchar_t *wlabel = dup_mb_to_wc(CP_UTF8, cn_ser_row_label[i]);
+        int j;
+
+        if (label_w < 40)
+            label_w = 40;
+
+        cn_ser_label[i] = CreateWindowExW(
+            0, L"STATIC", wlabel,
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            lr.left + 8, rowtop + (rowbot - rowtop - 20) / 2,
+            label_w, 20,
+            dlgwnd, (HMENU)(INT_PTR)(CN_SER_CTRL_ID_BASE + 100 + i),
+            GetModuleHandle(NULL), NULL);
+        sfree(wlabel);
+
+        cn_ser_combo[i] = CreateWindowExW(
+            0, L"COMBOBOX", NULL,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
+            CBS_DROPDOWNLIST,
+            lr.right - combo_w - 8,
+            rowtop + (rowbot - rowtop - 24) / 2,
+            combo_w, 240,
+            dlgwnd, (HMENU)(INT_PTR)(CN_SER_CTRL_ID_BASE + i),
+            GetModuleHandle(NULL), NULL);
+
+        if (cn_ser_label[i])
+            SendMessageW(cn_ser_label[i], WM_SETFONT, (WPARAM)font, TRUE);
+        if (!cn_ser_combo[i])
+            continue;
+        SendMessageW(cn_ser_combo[i], WM_SETFONT, (WPARAM)font, TRUE);
+        for (j = 0; j < cn_ser_choice_count[i]; j++) {
+            wchar_t *w = dup_mb_to_wc(CP_UTF8, cn_ser_choices[i][j].label);
+            SendMessageW(cn_ser_combo[i], CB_ADDSTRING, 0, (LPARAM)w);
+            sfree(w);
+        }
     }
 
-    dlg_update_done(ssd->listbox, dlg);
+    cn_ser_ui_sync(dlg);
+}
 
-    if (sel_row >= 0)
-        dlg_listbox_select(ssd->listbox, dlg, sel_row);
+/*
+ * cn: dialog.c 在 WM_COMMAND 里转发串口配置下拉框的通知。
+ * 返回 true 表示这条通知已认领。
+ */
+bool cn_serial_ui_command(dlgparam *dp, WPARAM wparam, LPARAM lparam)
+{
+    int id = (int)LOWORD(wparam);
+    int code = HIWORD(wparam);
+    int i, sel;
+    Conf *conf;
+
+    (void)lparam;
+    if (!dp || id < CN_SER_CTRL_ID_BASE ||
+        id >= CN_SER_CTRL_ID_BASE + CN_SER_CTRL_COUNT)
+        return false;
+    i = id - CN_SER_CTRL_ID_BASE;
+    if (code != CBN_SELCHANGE || !cn_ser_combo[i] ||
+        !IsWindow(cn_ser_combo[i]))
+        return true;
+    sel = (int)SendMessageW(cn_ser_combo[i], CB_GETCURSEL, 0, 0);
+    if (sel < 0 || sel >= cn_ser_choice_count[i])
+        return true;
+
+    conf = (Conf *)dp->data;
+    if (!conf)
+        return true;
+    cn_serial_set_value(conf, i, cn_ser_choices[i][sel].value);
+
+    /*
+     * 波特率与顶部「波特率(P)」框是同一项：刷新顶部框（它的刷新可能
+     * 把值规整回来），再把最终值同步回这里。
+     */
+    if (i == CN_SER_CTRL_BAUD && cn_session_ssd && cn_session_ssd->portbox) {
+        dlg_refresh(cn_session_ssd->portbox, dp);
+        cn_ser_ui_sync(dp);
+    }
+
+    /* 改动即时反映到「保存」按钮的脏状态与改动清单。 */
+    dlg_update_apply_buttons(dp);
+    return true;
 }
 
 static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
@@ -2668,12 +2795,16 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
     Conf *conf = (Conf *)dlg->data;
 
     /*
-     * cn: 串口模式下列表不再是历史会话，而是「串口配置」参数行
-     * （2026-12-07 主人要求）。切回 SSH / Telnet 时走下面原有的历史
-     * 视图，自然复原。
+     * cn: 串口模式下列表框被隐藏，由 5 个下拉框代替（2026-12-07）。
+     * 清空隐藏的列表，避免右侧「删除」等按钮误作用于旧的历史条目；
+     * 再把 Conf 当前值同步进下拉框。切回 SSH / Telnet 时走下面原有的
+     * 历史视图，自然复原。
      */
     if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL) {
-        cn_fill_serial_settings(ssd, dlg, want_id);
+        dlg_update_start(ssd->listbox, dlg);
+        dlg_listbox_clear(ssd->listbox, dlg);
+        dlg_update_done(ssd->listbox, dlg);
+        cn_ser_ui_sync(dlg);
         return;
     }
 
@@ -2783,113 +2914,6 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
 
     if (sel_row >= 0)
         dlg_listbox_select(ssd->listbox, dlg, sel_row);
-}
-
-/*
- * cn: 串口配置项的可选值菜单（2026-12-07 主人要求，单击弹出）。
- *
- * 菜单在列表行下方弹出，当前值打勾；选中后直接写进 Conf（这就是实际
- * 连接参数），再刷新列表与上方波特率框。串口号仍在顶部「串口(N)」里选。
- */
-struct cn_ser_choice {
-    int value;
-    const char *label;
-};
-
-static void cn_serial_value_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
-                                 Conf *conf, int row)
-{
-    static const struct cn_ser_choice bauds[] = {
-        {1200, "1200"}, {2400, "2400"}, {4800, "4800"}, {9600, "9600"},
-        {19200, "19200"}, {38400, "38400"}, {57600, "57600"},
-        {115200, "115200"}, {230400, "230400"}, {460800, "460800"},
-        {921600, "921600"},
-    };
-    static const struct cn_ser_choice databits[] = {
-        {5, "5"}, {6, "6"}, {7, "7"}, {8, "8"},
-    };
-    static const struct cn_ser_choice stopbits[] = {
-        {2, "1"}, {3, "1.5"}, {4, "2"},
-    };
-    static const struct cn_ser_choice parity[] = {
-        {SER_PAR_NONE, "无"}, {SER_PAR_ODD, "奇校验"},
-        {SER_PAR_EVEN, "偶校验"}, {SER_PAR_MARK, "Mark"},
-        {SER_PAR_SPACE, "Space"},
-    };
-    static const struct cn_ser_choice flow[] = {
-        {SER_FLOW_NONE, "无"}, {SER_FLOW_XONXOFF, "XON/XOFF"},
-        {SER_FLOW_RTSCTS, "RTS/CTS"}, {SER_FLOW_DSRDTR, "DSR/DTR"},
-    };
-    const struct cn_ser_choice *choices = NULL;
-    int nchoices = 0, i, cur, cmd;
-    HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
-    HWND listwnd;
-    int base = ssd->listbox ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
-    POINT pt;
-    RECT ir;
-    HMENU menu;
-
-    switch (row) {
-      case CN_SER_ROW_BAUD:
-        choices = bauds;
-        nchoices = (int)lenof(bauds);
-        break;
-      case CN_SER_ROW_DATABITS:
-        choices = databits;
-        nchoices = (int)lenof(databits);
-        break;
-      case CN_SER_ROW_STOPBITS:
-        choices = stopbits;
-        nchoices = (int)lenof(stopbits);
-        break;
-      case CN_SER_ROW_PARITY:
-        choices = parity;
-        nchoices = (int)lenof(parity);
-        break;
-      case CN_SER_ROW_FLOW:
-        choices = flow;
-        nchoices = (int)lenof(flow);
-        break;
-    }
-
-    if (!choices || !dlgwnd || base < 0)
-        return;
-    listwnd = GetDlgItem(dlgwnd, base + 1);
-    if (!listwnd)
-        return;
-
-    cmd = (int)SendMessageW(listwnd, LB_GETCURSEL, 0, 0);
-    if (cmd < 0 || !SendMessageW(listwnd, LB_GETITEMRECT, cmd, (LPARAM)&ir))
-        return;
-    pt.x = ir.left;
-    pt.y = ir.bottom;
-    ClientToScreen(listwnd, &pt);
-
-    cur = cn_serial_current_value(conf, row);
-    menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    for (i = 0; i < nchoices; i++) {
-        wchar_t *w = dup_mb_to_wc(CP_UTF8, choices[i].label);
-        AppendMenuW(menu, MF_STRING |
-                    (choices[i].value == cur ? MF_CHECKED : 0),
-                    i + 1, w);
-        sfree(w);
-    }
-
-    cmd = (int)TrackPopupMenu(menu,
-                              TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
-                              pt.x, pt.y, 0, dlgwnd, NULL);
-    DestroyMenu(menu);
-
-    if (cmd > 0) {
-        cn_serial_set_value(conf, row, choices[cmd - 1].value);
-        /* 波特率与顶部「波特率(P)」框是同一项，改完同步过去。 */
-        if (row == CN_SER_ROW_BAUD && ssd->portbox)
-            dlg_refresh(ssd->portbox, dlg);
-        refresh_history(ssd, dlg, CN_SER_ROW_ID(row));
-        refresh_session_buttons(ssd, dlg, conf);
-    }
 }
 
 /*
@@ -3218,57 +3242,6 @@ static LRESULT CALLBACK cn_list_wndproc(HWND hwnd, UINT msg,
         (struct sessionsaver_data *)GetProp(hwnd, "cn_ssd");
     dlgparam *dlg = (dlgparam *)GetProp(hwnd, "cn_dlg");
     WNDPROC oldproc = (WNDPROC)GetProp(hwnd, "cn_oldproc");
-    Conf *conf = dlg ? (Conf *)dlg->data : NULL;
-    bool serial_mode = conf &&
-        conf_get_int(conf, CONF_protocol) == PROT_SERIAL;
-
-    /*
-     * cn: 串口模式下列表是「串口配置」参数行，单击（以及右键、回车）
-     * 弹出可选值菜单；历史列表的右键菜单与 F2 重命名不适用于这里。
-     */
-    if (ssd && dlg && serial_mode) {
-        if (msg == WM_LBUTTONUP || msg == WM_RBUTTONUP) {
-            POINT cp;
-            LRESULT hit;
-            int row, id;
-
-            cp.x = (short)LOWORD(lparam);
-            cp.y = (short)HIWORD(lparam);
-            hit = SendMessage(hwnd, LB_ITEMFROMPOINT, 0,
-                              MAKELPARAM(cp.x, cp.y));
-            row = HIWORD(hit) ? -1 : (int)LOWORD(hit);
-            if (row >= 0) {
-                id = (int)SendMessage(hwnd, LB_GETITEMDATA, row, 0);
-                if (CN_IS_SER_ROW_ID(id)) {
-                    SendMessage(hwnd, LB_SETCURSEL, row, 0);
-                    /*
-                     * 左键抬起先交回原过程收尾（释放捕获、刷新选中），
-                     * 再弹菜单；右键只弹菜单。
-                     */
-                    if (msg == WM_LBUTTONUP && oldproc)
-                        CallWindowProcW(oldproc, hwnd, msg, wparam, lparam);
-                    cn_serial_value_menu(ssd, dlg, conf,
-                                         CN_SER_ROW_INDEX(id));
-                    return 0;
-                }
-            }
-            if (msg == WM_RBUTTONUP)
-                return 0;      /* 串口模式下不提供历史列表右键菜单 */
-        }
-        if (msg == WM_KEYDOWN && wparam == VK_F2)
-            return 0;
-        if (msg == WM_KEYDOWN && (wparam == VK_RETURN || wparam == VK_SPACE)) {
-            int row = (int)SendMessage(hwnd, LB_GETCURSEL, 0, 0);
-            if (row >= 0) {
-                int id = (int)SendMessage(hwnd, LB_GETITEMDATA, row, 0);
-                if (CN_IS_SER_ROW_ID(id)) {
-                    cn_serial_value_menu(ssd, dlg, conf,
-                                         CN_SER_ROW_INDEX(id));
-                    return 0;
-                }
-            }
-        }
-    }
 
     if (ssd && dlg && msg == WM_RBUTTONUP) {
         POINT pt, cp;
@@ -3436,9 +3409,8 @@ static void select_history_entry(struct sessionsaver_data *ssd,
     int proto = conf_get_int(conf, CONF_protocol);
 
     /*
-     * cn: 串口模式下列表是「串口配置」参数行，不是会话条目。单击弹值
-     * 菜单的动作由列表子类 cn_list_wndproc 处理（见 WM_LBUTTONUP），
-     * 这里的选中回调不做任何回填。
+     * cn: 串口模式下历史列表框被隐藏，由「串口配置」下拉框代替；
+     * 这里没有需要回填的会话条目。
      */
     if (proto == PROT_SERIAL)
         return;

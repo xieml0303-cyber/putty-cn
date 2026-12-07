@@ -605,6 +605,13 @@ static INT_PTR pds_default_dlgproc(PortableDialogStuff *pds, HWND hwnd,
          */
         int ret;
         if (pds->initialised) {
+            /*
+             * cn: 会话页「串口配置」的原生下拉框不属于 winctrl 体系，
+             * 通知先交给 config.c 认领，认领了就到此为止。
+             */
+            if (msg == WM_COMMAND &&
+                cn_serial_ui_command(pds->dp, wParam, lParam))
+                return 0;
             ret = winctrl_handle_command(pds->dp, msg, wParam, lParam);
             if (pds->dp->ended && GetCapture() != hwnd)
                 ShinyEndDialog(hwnd, pds->dp->endresult ? 1 : 0);
@@ -616,6 +623,13 @@ static INT_PTR pds_default_dlgproc(PortableDialogStuff *pds, HWND hwnd,
         if (!winctrl_context_help(pds->dp,
                                   hwnd, ((LPHELPINFO)lParam)->iCtrlId))
             MessageBeep(0);
+        break;
+      case WM_DESTROY:
+        /*
+         * cn: 结束时收走「串口配置」原生下拉框，并清掉 config.c 里
+         * 保存的句柄，避免下一次打开配置框时误用已销毁的窗口。
+         */
+        cn_serial_ui_leave();
         break;
       case WM_CLOSE:
         /*
@@ -1706,6 +1720,13 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
                 int k;
                 HWND item;
                 struct winctrl *c;
+
+                /*
+                 * cn: 「串口配置」下拉框是 config.c 直接建在对话框上的
+                 * 原生控件，不归 winctrl 管；切页会销毁本页控件，它们
+                 * 必须先收走，否则会残留盖在别的页面上。
+                 */
+                cn_serial_ui_leave();
 
                 while ((c = winctrl_findbyindex(
                             &pds->ctrltrees[TREE_PANEL], 0)) != NULL) {
