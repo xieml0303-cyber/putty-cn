@@ -44,6 +44,15 @@ host_ca *host_ca_load(const char *name) { return NULL; }
 
 void old_keyfile_warning(void) { }
 
+/*
+ * cn: serial.c 的端口自动匹配会查询本机串口列表。测试程序不需要真实
+ * 串口，给空列表即可；同时也避免链接器把 windows/storage.c 拉进来
+ * （它和本文件上面的存储桩同名，会重复定义）。
+ */
+char **get_serial_ports(int *count) { *count = 0; return NULL; }
+void free_serial_ports(char **ports, int count) {}
+bool serial_port_is_bluetooth(const char *port) { return false; }
+
 const bool share_can_be_upstream = false;
 const bool share_can_be_downstream = false;
 
@@ -1306,7 +1315,7 @@ void test_changelist(void)
                      "【发生响铃时动作】 使用系统默认警告声音"
                      " → 使用 PC 扬声器鸣叫\r\n");
     check_changelist("serparity_mark", cl_serparity_mark,
-                     "【校验位】 无 → 始终为 1\r\n");
+                     "【串口校验位】 无 → 始终为 1\r\n");
     check_changelist("cursor_type", cl_cursor,
                      "【光标显示】 下划线 → 垂直线\r\n");
     check_changelist("vtmode", cl_vtmode,
@@ -1402,21 +1411,20 @@ void test_changelist(void)
     check_struct_matches_text("resize_action", cl_resize);
     check_struct_matches_text("title", cl_title);
     /*
-     * cn: 串口波特率是「本次窗口的临时值」（2026-11-09 主人定）。
-     * 打开配置框固定回到 9600，改了不进改动清单、不点亮保存按钮、
-     * 保存时不落盘。所以单独改波特率必须既不产生清单行，也不让
-     * conf_equal 判定为不等 —— 否则动一下波特率就会凭空冒出一条
-     * 「SerialSpeed 115200 → 9600」的改动记录。
+     * cn: 串口波特率是会话页「串口配置」里的持久配置（2026-12-07 主人定，
+     * 见 cn9.0.101）。改了要进改动清单、点亮保存按钮、保存时落盘，
+     * 所以单独改波特率必须产生一条清单行，并让 conf_equal 判定为不等。
      */
-    check_changelist("serspeed 不进清单", cl_serspeed, "(无可见改动)");
+    check_changelist("serspeed 进清单", cl_serspeed,
+                     "【串口波特率】 9600 → 115200\r\n");
     {
         Conf *base = conf_new();
         Conf *cur = conf_new();
         do_defaults(NULL, base);
         conf_copy_into(cur, base);
         cl_serspeed(cur);
-        if (!conf_equal(base, cur)) {
-            fprintf(stderr, "fail: 改波特率不该让配置变脏\n");
+        if (conf_equal(base, cur)) {
+            fprintf(stderr, "fail: 改波特率应该让配置变脏\n");
             nfails++;
         }
         conf_free(base);
