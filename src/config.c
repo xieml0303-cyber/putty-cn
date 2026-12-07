@@ -376,33 +376,6 @@ void serial_fallback_reset(void)
     serial_user_picked = false;
 }
 
-/*
- * cn: 把串口参数强制重置为默认值（2026-11-09，两次修订）。
- *
- * 背景：「连接/串口」页面已删除，界面上只留波特率一项，其余四项按现行
- * 默认配置走（8 数据位、1 停止位、无校验、无流控）。但存量配置文件里
- * 可能存着用户早年手改过的非默认值 —— 页面没了就再也改不回来，程序
- * 却仍照着那些值去连，形成用户看不见也修不了的暗坑。所以每次打开配置
- * 框时把这四项归位。
- *
- * 第二次修订（主人 2026-11-09 追加）：波特率也一并归到 9600。波特率
- * 从此是「本次窗口的临时值」—— 打开配置框固定 9600，改了不进改动清单、
- * 不点亮保存按钮、保存时不落盘（见 cn_persist_default_settings 与
- * conf_data.c 的 cn_is_connection_target），关闭窗口即失效。
- *
- * 只动这几项，不碰 serline（串口名）。调用点必须在 baseline 快照之前，
- * 否则归位动作会被当成「用户改动」标脏。
- */
-void cn_serial_params_reset(Conf *conf)
-{
-    conf_set_int(conf, CONF_serdatabits, 8);
-    /* 停止位以半个位为单位，1 个停止位记作 2。 */
-    conf_set_int(conf, CONF_serstopbits, 2);
-    conf_set_int(conf, CONF_serparity, SER_PAR_NONE);
-    conf_set_int(conf, CONF_serflow, SER_FLOW_NONE);
-    conf_set_int(conf, CONF_serspeed, 9600);
-}
-
 static void fill_serial_port_list(dlgcontrol *ctrl, dlgparam *dlg,
                                   Conf *conf, const char *current)
 {
@@ -618,10 +591,10 @@ static void config_host_handler(dlgcontrol *ctrl, dlgparam *dlg,
 /*
  * cn: 波特率下拉框的预设值（2026-11-09 主人定：只保留三个常用档 + 自定义）。
  *
- * 「连接/串口」页面已删除，四项参数（数据位/停止位/校验/流控）固定走
- * 默认值，界面上只留波特率一项。这里只列网络设备控制台真正会遇到的
- * 三个档位：9600（华为/华三/思科等绝大多数）、19200（工业设备）、
- * 115200（MikroTik/Ubiquiti/服务器 BMC）。其余值靠「自定义」手填。
+ * 串口模式下，会话页的「串口配置」列表还提供完整的波特率档位（从 1200
+ * 到 921600）。顶部这个下拉框只列网络设备控制台真正会遇到的三个档位：
+ * 9600（华为/华三/思科等绝大多数）、19200（工业设备）、115200
+ * （MikroTik/Ubiquiti/服务器 BMC）。其余值靠「自定义」或列表里选。
  */
 static const int cn_serial_speed_presets[] = { 9600, 19200, 115200 };
 #define NCN_SERIAL_SPEED_PRESETS ((int)lenof(cn_serial_speed_presets))
@@ -2093,12 +2066,11 @@ static void cn_session_clear_field(HWND edit, void *ctx)
 }
 
 /*
- * cn: 把四个登录输入恢复成初始默认状态（不改连接类型）。
+ * cn: 把登录输入恢复成初始默认状态（不改连接类型）。
  *
- * 默认值按当前协议定：
- *   - SSH / Telnet：主机名空、端口取协议默认端口、用户名空、密码空；
- *   - 串口：串口名清空（刷新时由下拉列表自动选第一个可用串口）、
- *           波特率 9600。
+ * 网络类协议：主机名空、端口取协议默认端口、用户名空、密码空。
+ * 串口：串口参数现在是「串口配置」里的真实持久配置，切换协议不再把
+ * 它们打回默认值 —— 切走再切回还要接着用；这里只清用户名与密码。
  *
  * 调用方负责设置 cn_history_refilling：这是程序回填，不是用户改动，
  * 不该触发历史过滤。密码不在 Conf 里，存在 cmdline 槽位，要清槽位
@@ -2107,15 +2079,10 @@ static void cn_session_clear_field(HWND edit, void *ctx)
 static void cn_reset_login_fields(struct sessionsaver_data *ssd,
                                   dlgparam *dlg, Conf *conf, int proto)
 {
-    if (proto == PROT_SERIAL) {
-        conf_set_str(conf, CONF_serline, "");
-        conf_set_int(conf, CONF_serspeed, 9600);
-    } else {
+    if (proto != PROT_SERIAL) {
         const struct BackendVtable *nvt = backend_vt_from_proto(proto);
         conf_set_str(conf, CONF_host, "");
         conf_set_int(conf, CONF_port, nvt ? nvt->default_port : 0);
-        /* 串口名也清掉，免得下次切到串口时把上一条会话的串口带回来。 */
-        conf_set_str(conf, CONF_serline, "");
     }
     conf_set_str(conf, CONF_username, "");
 
@@ -2157,6 +2124,74 @@ static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
         dlg_listbox_select(ssd->listbox, dlg, -1);
 
     refresh_session_buttons(ssd, dlg, conf);
+}
+
+/*
+ * cn: 把会话页组框标题在「已保存的会话」与「串口配置」之间切换。
+ *
+ * 组框是按 ctrl_getset 的 boxtitle 创建的普通 BUTTON（BS_GROUPBOX），
+ * 没有对应的 dlgcontrol，只能按文字找到窗口再改标题。两种标题都认，
+ * 避免反复刷新时找不到。
+ */
+static void cn_set_saved_group_title(dlgparam *dlg, bool serial)
+{
+    HWND hwnd = (HWND)dlg_get_platform_window(dlg);
+    wchar_t *title_saved, *title_serial, *want, *other;
+    HWND h;
+
+    if (!hwnd)
+        return;
+
+    title_saved = dup_mb_to_wc(CP_UTF8, "已保存的会话");
+    title_serial = dup_mb_to_wc(CP_UTF8, "串口配置");
+    want = serial ? title_serial : title_saved;
+    other = serial ? title_saved : title_serial;
+
+    h = NULL;
+    while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
+        wchar_t text[64];
+
+        if (!GetWindowTextW(h, text, lenof(text)))
+            continue;
+        if (!wcscmp(text, want))
+            break;                 /* 已是目标标题 */
+        if (!wcscmp(text, other)) {
+            SetWindowTextW(h, want);
+            break;
+        }
+    }
+
+    sfree(title_saved);
+    sfree(title_serial);
+}
+
+/*
+ * cn: 串口模式下面板形态切换（2026-12-07 主人要求）。
+ *
+ * 「已保存的会话」组框改名「串口配置」，列表内容由 refresh_history 换成
+ * 串口参数；「新目录 / 删除 / 保存会话」只对历史条目有意义，串口模式下
+ * 一并隐藏。切回 SSH / Telnet 时全部恢复。
+ */
+static void cn_sync_serial_ui(struct sessionsaver_data *ssd, dlgparam *dlg,
+                              bool serial)
+{
+    cn_set_saved_group_title(dlg, serial);
+
+    if (ssd->newfolderbutton) {
+        int id = dlg_get_ctrl_base_id(dlg, ssd->newfolderbutton);
+        if (id >= 0)
+            dlg_set_ctrl_visible(dlg, id, !serial);
+    }
+    if (ssd->delbutton) {
+        int id = dlg_get_ctrl_base_id(dlg, ssd->delbutton);
+        if (id >= 0)
+            dlg_set_ctrl_visible(dlg, id, !serial);
+    }
+    if (ssd->savebutton2) {
+        int id = dlg_get_ctrl_base_id(dlg, ssd->savebutton2);
+        if (id >= 0)
+            dlg_set_ctrl_visible(dlg, id, !serial);
+    }
 }
 
 /*
@@ -2204,6 +2239,13 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
         /* 按钮本身只要目标填了就可以点，与认证方式无关。 */
         set_button_muted(dlg, ssd->loadkeybutton, !filled);
     }
+
+    /*
+     * cn: 串口模式下把「已保存的会话」整块切成「串口配置」：组框改名、
+     * 目录/删除/保存会话这些只对历史条目有意义的控件隐藏。列表内容由
+     * refresh_history 负责切换，这里只管标题与按钮可见性。
+     */
+    cn_sync_serial_ui(ssd, dlg, serial);
 
     /*
      * cn: 「记录日志」复选框的勾选态跟着意图走。
@@ -2370,6 +2412,25 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
 #define CN_PARENT_ID        (-1)
 
 /*
+ * cn: 串口配置列表的行 id（2026-12-07）。
+ *
+ * 串口模式下，「已保存的会话」整块换成「串口配置」，同一个列表框逐行
+ * 显示波特率/数据位/停止位/校验位/流控制。行 id 用一段远离会话下标
+ * （>=0）、目录（<=-1000）与「..」（-1）的正数区，三套判断互不干扰。
+ */
+#define CN_SER_ROW_BASE     100000
+#define CN_SER_ROW_BAUD     0
+#define CN_SER_ROW_DATABITS 1
+#define CN_SER_ROW_STOPBITS 2
+#define CN_SER_ROW_PARITY   3
+#define CN_SER_ROW_FLOW     4
+#define CN_SER_ROW_COUNT    5
+#define CN_SER_ROW_ID(r)    (CN_SER_ROW_BASE + (r))
+#define CN_SER_ROW_INDEX(id) ((id) - CN_SER_ROW_BASE)
+#define CN_IS_SER_ROW_ID(id) \
+    ((id) >= CN_SER_ROW_BASE && (id) < CN_SER_ROW_BASE + CN_SER_ROW_COUNT)
+
+/*
  * cn: listbox 是 ANSI 控件，但本程序的 manifest 声明了
  * <activeCodePage>UTF-8</activeCodePage>（见 windows/putty.mft），
  * 进程内 GetACP() 就是 65001，ANSI 控件收发和 GDI 绘制都按 UTF-8
@@ -2454,12 +2515,167 @@ static void cn_history_invalidate(struct sessionsaver_data *ssd)
     ssd->history_loaded = false;
 }
 
+/*
+ * cn: 串口参数的显示名。停止位在 Conf 里以「半个位」为单位存储
+ * （2=1、3=1.5、4=2），其余枚举直接映射中文。
+ */
+static const char *cn_serial_databits_label(int v)
+{
+    switch (v) {
+      case 5: return "5";
+      case 6: return "6";
+      case 7: return "7";
+      default: return "8";
+    }
+}
+
+static const char *cn_serial_stopbits_label(int half)
+{
+    switch (half) {
+      case 3: return "1.5";
+      case 4: return "2";
+      default: return "1";
+    }
+}
+
+static const char *cn_serial_parity_label(int v)
+{
+    switch (v) {
+      case SER_PAR_ODD: return "奇校验";
+      case SER_PAR_EVEN: return "偶校验";
+      case SER_PAR_MARK: return "Mark";
+      case SER_PAR_SPACE: return "Space";
+      default: return "无";
+    }
+}
+
+static const char *cn_serial_flow_label(int v)
+{
+    switch (v) {
+      case SER_FLOW_XONXOFF: return "XON/XOFF";
+      case SER_FLOW_RTSCTS: return "RTS/CTS";
+      case SER_FLOW_DSRDTR: return "DSR/DTR";
+      default: return "无";
+    }
+}
+
+static int cn_serial_current_value(Conf *conf, int row)
+{
+    switch (row) {
+      case CN_SER_ROW_BAUD:
+        return conf_get_int(conf, CONF_serspeed);
+      case CN_SER_ROW_DATABITS:
+        return conf_get_int(conf, CONF_serdatabits);
+      case CN_SER_ROW_STOPBITS:
+        return conf_get_int(conf, CONF_serstopbits);
+      case CN_SER_ROW_PARITY:
+        return conf_get_int(conf, CONF_serparity);
+      default:
+        return conf_get_int(conf, CONF_serflow);
+    }
+}
+
+static void cn_serial_set_value(Conf *conf, int row, int value)
+{
+    switch (row) {
+      case CN_SER_ROW_BAUD:
+        conf_set_int(conf, CONF_serspeed, value);
+        break;
+      case CN_SER_ROW_DATABITS:
+        conf_set_int(conf, CONF_serdatabits, value);
+        break;
+      case CN_SER_ROW_STOPBITS:
+        conf_set_int(conf, CONF_serstopbits, value);
+        break;
+      case CN_SER_ROW_PARITY:
+        conf_set_int(conf, CONF_serparity, value);
+        break;
+      case CN_SER_ROW_FLOW:
+        conf_set_int(conf, CONF_serflow, value);
+        break;
+    }
+}
+
+/*
+ * cn: 串口模式下把列表框填成 5 行参数（左侧名称、右侧当前值）。复用
+ * 历史列表的两列绘制（hostportcols），单击由 select_history_entry 弹
+ * 可选值菜单。
+ */
+static void cn_fill_serial_settings(struct sessionsaver_data *ssd,
+                                    dlgparam *dlg, int want_id)
+{
+    Conf *conf = (Conf *)dlg->data;
+    int row, sel_row = -1;
+    int keep = want_id;
+
+    if (keep == CN_NO_SELECT) {
+        int cur = dlg_listbox_index(ssd->listbox, dlg);
+        if (cur >= 0)
+            keep = dlg_listbox_getid(ssd->listbox, dlg, cur);
+    }
+
+    dlg_update_start(ssd->listbox, dlg);
+    dlg_listbox_clear(ssd->listbox, dlg);
+
+    for (row = 0; row < CN_SER_ROW_COUNT; row++) {
+        char *text = NULL;
+
+        switch (row) {
+          case CN_SER_ROW_BAUD:
+            text = dupprintf("波特率\t%d",
+                             conf_get_int(conf, CONF_serspeed));
+            break;
+          case CN_SER_ROW_DATABITS:
+            text = dupprintf("数据位\t%s",
+                             cn_serial_databits_label(
+                                 conf_get_int(conf, CONF_serdatabits)));
+            break;
+          case CN_SER_ROW_STOPBITS:
+            text = dupprintf("停止位\t%s",
+                             cn_serial_stopbits_label(
+                                 conf_get_int(conf, CONF_serstopbits)));
+            break;
+          case CN_SER_ROW_PARITY:
+            text = dupprintf("校验位\t%s",
+                             cn_serial_parity_label(
+                                 conf_get_int(conf, CONF_serparity)));
+            break;
+          case CN_SER_ROW_FLOW:
+            text = dupprintf("流控制\t%s",
+                             cn_serial_flow_label(
+                                 conf_get_int(conf, CONF_serflow)));
+            break;
+        }
+
+        dlg_listbox_addwithid(ssd->listbox, dlg, text, CN_SER_ROW_ID(row));
+        if (CN_SER_ROW_ID(row) == keep && sel_row < 0)
+            sel_row = row;
+        sfree(text);
+    }
+
+    dlg_update_done(ssd->listbox, dlg);
+
+    if (sel_row >= 0)
+        dlg_listbox_select(ssd->listbox, dlg, sel_row);
+}
+
 static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
                             int want_id)
 {
     int i, f, row = 0, sel_row = -1;
     int keep = want_id;
     char *text;
+    Conf *conf = (Conf *)dlg->data;
+
+    /*
+     * cn: 串口模式下列表不再是历史会话，而是「串口配置」参数行
+     * （2026-12-07 主人要求）。切回 SSH / Telnet 时走下面原有的历史
+     * 视图，自然复原。
+     */
+    if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL) {
+        cn_fill_serial_settings(ssd, dlg, want_id);
+        return;
+    }
 
     /*
      * 重建会清空选中态。默认把重建前选中的那一行选回去 —— 归类操作
@@ -2567,6 +2783,113 @@ static void refresh_history(struct sessionsaver_data *ssd, dlgparam *dlg,
 
     if (sel_row >= 0)
         dlg_listbox_select(ssd->listbox, dlg, sel_row);
+}
+
+/*
+ * cn: 串口配置项的可选值菜单（2026-12-07 主人要求，单击弹出）。
+ *
+ * 菜单在列表行下方弹出，当前值打勾；选中后直接写进 Conf（这就是实际
+ * 连接参数），再刷新列表与上方波特率框。串口号仍在顶部「串口(N)」里选。
+ */
+struct cn_ser_choice {
+    int value;
+    const char *label;
+};
+
+static void cn_serial_value_menu(struct sessionsaver_data *ssd, dlgparam *dlg,
+                                 Conf *conf, int row)
+{
+    static const struct cn_ser_choice bauds[] = {
+        {1200, "1200"}, {2400, "2400"}, {4800, "4800"}, {9600, "9600"},
+        {19200, "19200"}, {38400, "38400"}, {57600, "57600"},
+        {115200, "115200"}, {230400, "230400"}, {460800, "460800"},
+        {921600, "921600"},
+    };
+    static const struct cn_ser_choice databits[] = {
+        {5, "5"}, {6, "6"}, {7, "7"}, {8, "8"},
+    };
+    static const struct cn_ser_choice stopbits[] = {
+        {2, "1"}, {3, "1.5"}, {4, "2"},
+    };
+    static const struct cn_ser_choice parity[] = {
+        {SER_PAR_NONE, "无"}, {SER_PAR_ODD, "奇校验"},
+        {SER_PAR_EVEN, "偶校验"}, {SER_PAR_MARK, "Mark"},
+        {SER_PAR_SPACE, "Space"},
+    };
+    static const struct cn_ser_choice flow[] = {
+        {SER_FLOW_NONE, "无"}, {SER_FLOW_XONXOFF, "XON/XOFF"},
+        {SER_FLOW_RTSCTS, "RTS/CTS"}, {SER_FLOW_DSRDTR, "DSR/DTR"},
+    };
+    const struct cn_ser_choice *choices = NULL;
+    int nchoices = 0, i, cur, cmd;
+    HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
+    HWND listwnd;
+    int base = ssd->listbox ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
+    POINT pt;
+    RECT ir;
+    HMENU menu;
+
+    switch (row) {
+      case CN_SER_ROW_BAUD:
+        choices = bauds;
+        nchoices = (int)lenof(bauds);
+        break;
+      case CN_SER_ROW_DATABITS:
+        choices = databits;
+        nchoices = (int)lenof(databits);
+        break;
+      case CN_SER_ROW_STOPBITS:
+        choices = stopbits;
+        nchoices = (int)lenof(stopbits);
+        break;
+      case CN_SER_ROW_PARITY:
+        choices = parity;
+        nchoices = (int)lenof(parity);
+        break;
+      case CN_SER_ROW_FLOW:
+        choices = flow;
+        nchoices = (int)lenof(flow);
+        break;
+    }
+
+    if (!choices || !dlgwnd || base < 0)
+        return;
+    listwnd = GetDlgItem(dlgwnd, base + 1);
+    if (!listwnd)
+        return;
+
+    cmd = (int)SendMessageW(listwnd, LB_GETCURSEL, 0, 0);
+    if (cmd < 0 || !SendMessageW(listwnd, LB_GETITEMRECT, cmd, (LPARAM)&ir))
+        return;
+    pt.x = ir.left;
+    pt.y = ir.bottom;
+    ClientToScreen(listwnd, &pt);
+
+    cur = cn_serial_current_value(conf, row);
+    menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    for (i = 0; i < nchoices; i++) {
+        wchar_t *w = dup_mb_to_wc(CP_UTF8, choices[i].label);
+        AppendMenuW(menu, MF_STRING |
+                    (choices[i].value == cur ? MF_CHECKED : 0),
+                    i + 1, w);
+        sfree(w);
+    }
+
+    cmd = (int)TrackPopupMenu(menu,
+                              TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                              pt.x, pt.y, 0, dlgwnd, NULL);
+    DestroyMenu(menu);
+
+    if (cmd > 0) {
+        cn_serial_set_value(conf, row, choices[cmd - 1].value);
+        /* 波特率与顶部「波特率(P)」框是同一项，改完同步过去。 */
+        if (row == CN_SER_ROW_BAUD && ssd->portbox)
+            dlg_refresh(ssd->portbox, dlg);
+        refresh_history(ssd, dlg, CN_SER_ROW_ID(row));
+        refresh_session_buttons(ssd, dlg, conf);
+    }
 }
 
 /*
@@ -2895,6 +3218,57 @@ static LRESULT CALLBACK cn_list_wndproc(HWND hwnd, UINT msg,
         (struct sessionsaver_data *)GetProp(hwnd, "cn_ssd");
     dlgparam *dlg = (dlgparam *)GetProp(hwnd, "cn_dlg");
     WNDPROC oldproc = (WNDPROC)GetProp(hwnd, "cn_oldproc");
+    Conf *conf = dlg ? (Conf *)dlg->data : NULL;
+    bool serial_mode = conf &&
+        conf_get_int(conf, CONF_protocol) == PROT_SERIAL;
+
+    /*
+     * cn: 串口模式下列表是「串口配置」参数行，单击（以及右键、回车）
+     * 弹出可选值菜单；历史列表的右键菜单与 F2 重命名不适用于这里。
+     */
+    if (ssd && dlg && serial_mode) {
+        if (msg == WM_LBUTTONUP || msg == WM_RBUTTONUP) {
+            POINT cp;
+            LRESULT hit;
+            int row, id;
+
+            cp.x = (short)LOWORD(lparam);
+            cp.y = (short)HIWORD(lparam);
+            hit = SendMessage(hwnd, LB_ITEMFROMPOINT, 0,
+                              MAKELPARAM(cp.x, cp.y));
+            row = HIWORD(hit) ? -1 : (int)LOWORD(hit);
+            if (row >= 0) {
+                id = (int)SendMessage(hwnd, LB_GETITEMDATA, row, 0);
+                if (CN_IS_SER_ROW_ID(id)) {
+                    SendMessage(hwnd, LB_SETCURSEL, row, 0);
+                    /*
+                     * 左键抬起先交回原过程收尾（释放捕获、刷新选中），
+                     * 再弹菜单；右键只弹菜单。
+                     */
+                    if (msg == WM_LBUTTONUP && oldproc)
+                        CallWindowProcW(oldproc, hwnd, msg, wparam, lparam);
+                    cn_serial_value_menu(ssd, dlg, conf,
+                                         CN_SER_ROW_INDEX(id));
+                    return 0;
+                }
+            }
+            if (msg == WM_RBUTTONUP)
+                return 0;      /* 串口模式下不提供历史列表右键菜单 */
+        }
+        if (msg == WM_KEYDOWN && wparam == VK_F2)
+            return 0;
+        if (msg == WM_KEYDOWN && (wparam == VK_RETURN || wparam == VK_SPACE)) {
+            int row = (int)SendMessage(hwnd, LB_GETCURSEL, 0, 0);
+            if (row >= 0) {
+                int id = (int)SendMessage(hwnd, LB_GETITEMDATA, row, 0);
+                if (CN_IS_SER_ROW_ID(id)) {
+                    cn_serial_value_menu(ssd, dlg, conf,
+                                         CN_SER_ROW_INDEX(id));
+                    return 0;
+                }
+            }
+        }
+    }
 
     if (ssd && dlg && msg == WM_RBUTTONUP) {
         POINT pt, cp;
@@ -3062,10 +3436,17 @@ static void select_history_entry(struct sessionsaver_data *ssd,
     int proto = conf_get_int(conf, CONF_protocol);
 
     /*
+     * cn: 串口模式下列表是「串口配置」参数行，不是会话条目。单击弹值
+     * 菜单的动作由列表子类 cn_list_wndproc 处理（见 WM_LBUTTONUP），
+     * 这里的选中回调不做任何回填。
+     */
+    if (proto == PROT_SERIAL)
+        return;
+
+    /*
      * cn: 选中目录行（含「..」返回行）时，把四个登录输入恢复初始默认
      * 状态（2026-12-07 主人要求）。目录不是可连接目标，留着上一条会话
-     * 的主机/账号/密码只会让人浏览目录后误连到旧目标。串口模式同样
-     * 适用（清串口选择与波特率）。
+     * 的主机/账号/密码只会让人浏览目录后误连到旧目标。
      */
     if (i >= 0 && (CN_IS_FOLDER_ID(id) || id == CN_PARENT_ID)) {
         if (cn_login_fields_dirty(conf)) {
@@ -3076,9 +3457,6 @@ static void select_history_entry(struct sessionsaver_data *ssd,
         }
         return;
     }
-
-    if (proto == PROT_SERIAL)
-        return;
 
     /*
      * cn: 回填全程屏蔽会话历史过滤联动 —— 选中历史条目是程序行为，
@@ -3209,12 +3587,9 @@ char *cn_persist_default_settings(Conf *conf)
     int runtime_portnum = conf_get_int(conf, CONF_port);
     int runtime_proto = conf_get_int(conf, CONF_protocol);
     /*
-     * cn: 波特率是「本次窗口的临时值」，不落盘（2026-11-09 主人定）。
-     * 保存时写成默认 9600，落盘后立刻还原运行值，这样「保存」不会把
-     * 当前窗口手填的波特率固化进全局默认，而紧接着点「打开」仍用用户
-     * 刚填的那个值。机制与 host/username 完全一致。
+     * cn: 串口参数（波特率 / 数据位 / 停止位 / 校验位 / 流控）从 2026-12-07
+     * 起是真实持久配置，保存时按原值写入，不再像连接目标那样被置回默认。
      */
-    int runtime_serspeed = conf_get_int(conf, CONF_serspeed);
     /*
      * cn: 会话日志同样是「本次窗口的临时状态」，不落盘（2026-11-09）。
      *
@@ -3240,7 +3615,6 @@ char *cn_persist_default_settings(Conf *conf)
     filename_free(cn_empty_fn);
     conf_set_int(conf, CONF_port, 22);
     conf_set_int(conf, CONF_protocol, PROT_SSH);
-    conf_set_int(conf, CONF_serspeed, 9600);
     conf_set_int(conf, CONF_logtype, LGTYP_NONE);
     conf_set_int(conf, CONF_logxfovr, LGXF_ASK);
     char *errmsg = save_settings("", conf);
@@ -3250,7 +3624,6 @@ char *cn_persist_default_settings(Conf *conf)
     conf_set_filename(conf, CONF_detached_cert, runtime_cert);
     conf_set_int(conf, CONF_port, runtime_portnum);
     conf_set_int(conf, CONF_protocol, runtime_proto);
-    conf_set_int(conf, CONF_serspeed, runtime_serspeed);
     conf_set_int(conf, CONF_logtype, runtime_logtype);
     conf_set_int(conf, CONF_logxfovr, runtime_logxfovr);
     conf_set_filename(conf, CONF_logfilename, runtime_logfile);
@@ -3431,16 +3804,37 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
             }
         } else if (ssd->resetbutton && ctrl == ssd->resetbutton) {
             /*
-             * cn: 「重置填写」—— 只把上方表单五个参数恢复到默认值，
-             * 会话历史条目本身一概不碰（不删、不改、不清空）。
+             * cn: 「重置填写」—— 只把上方表单恢复到默认值，会话历史条目
+             * 本身一概不碰（不删、不改、不清空）。
              *
-             * 顺序要紧：先复位表单，再取消列表选中，而且取消选中必须
-             * 放在过滤刷新之后。refresh_history(CN_NO_SELECT) 会把重建
-             * 前的选中行又选回去，若先取消就会被它复活；最后发一次
-             * LB_SETCURSEL(-1) 才是终态。直接发消息而不走
-             * select_history_entry，是为了不让取消动作反而回填表单。
+             * 串口模式下重置的是「串口配置」：波特率 9600、8 数据位、
+             * 1 停止位、无校验、无流控，并清空用户名/密码；连接类型保持
+             * 串口不动。网络模式仍按原样复位成 SSH + 空主机名/端口 22，
+             * 并取消历史列表选中。
              */
-            {
+            if (conf_get_int(conf, CONF_protocol) == PROT_SERIAL) {
+                cn_history_refilling = true;
+                conf_set_int(conf, CONF_serspeed, 9600);
+                conf_set_int(conf, CONF_serdatabits, 8);
+                conf_set_int(conf, CONF_serstopbits, 2);
+                conf_set_int(conf, CONF_serparity, SER_PAR_NONE);
+                conf_set_int(conf, CONF_serflow, SER_FLOW_NONE);
+                if (ssd->userbox)
+                    dlg_editbox_set(ssd->userbox, dlg, "");
+                conf_set_str(conf, CONF_username, "");
+                cn_passbox_refilling = true;
+                if (ssd->passbox)
+                    dlg_editbox_set(ssd->passbox, dlg, "");
+                cn_passbox_refilling = false;
+                cmdline_set_password(NULL);
+                cn_history_refilling = false;
+
+                /* 顶部「波特率(P)」与列表里的波特率是同一项，一并刷新。 */
+                if (ssd->portbox)
+                    dlg_refresh(ssd->portbox, dlg);
+                refresh_history(ssd, dlg, CN_NO_SELECT);
+                refresh_session_buttons(ssd, dlg, conf);
+            } else {
                 /* 复位与控件同名的 Conf 值：主机名空、端口 22、SSH。 */
                 cn_history_refilling = true;
                 if (ssd->hostbox)
@@ -6952,18 +7346,17 @@ void setup_config_box(struct controlbox *b, bool midsession,
     }
 
     /*
-     * cn: 「连接/串口」页面已删除（2026-11-09 主人决定）。
+     * cn: 串口参数现集中在会话页（2026-12-07 主人要求）。
      *
-     * 串口参数只在会话页留一个「波特率(P)」下拉框（9600 / 19200 /
-     * 115200 / 自定义），其余四项（数据位、停止位、奇偶校验、流控）
-     * 固定走默认值 8-N-1 无流控 —— 详见 cn_serial_params_reset()，
-     * 它在每次打开配置框时把这四项归位，防止旧存档里的非默认值变成
-     * 用户看不见也改不了的暗坑。
+     * 连接类型选「串口」时，会话页下方「已保存的会话」整块变成
+     * 「串口配置」：波特率、数据位、停止位、校验位、流控制逐行列出，
+     * 单击一行弹出可选值菜单，选中即写进 Conf（这就是实际连接参数），
+     * 并随「保存」持久化到默认设置。顶部仍保留「串口(N) / 波特率(P)」
+     * 两个主输入框。
      *
-     * 原页面里的「厂商标准」预设表（serial_standards / serial_ui /
-     * serial_standard_handler 等）随页面一并删除：那些条目除了「老式
-     * 设备」的 7-E-1 之外全是 8-N-1，只有波特率不同，而波特率已经由
-     * 下拉框覆盖。主人明确表示不再保老式设备。
+     * 原「连接/串口」独立页面的厂商预设表（serial_standards / serial_ui
+     * 等）没有恢复：那几个条目除老式 7-E-1 外都是 8-N-1，只有波特率
+     * 不同，而波特率在列表里已能任选。
      */
 
     if (DISPLAY_RECONFIGURABLE_PROTOCOL(PROT_TELNET)) {

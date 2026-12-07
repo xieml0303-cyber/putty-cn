@@ -61,19 +61,16 @@ const ConfKeyInfo conf_key_info[] = {
  * count as "unsaved changes": neither the dirty gate nor the change
  * list takes them into account.
  *
- * cn: 串口波特率（CONF_serspeed）与串口号（CONF_serline）同属这一类。
- * 2026-11-09 主人定：波特率只是「这一次窗口」的临时值 —— 打开配置框固定
- * 回到 9600，改了不进改动清单、不点亮保存按钮，保存时也不会被写进注册表
- * （见 cn_persist_default_settings）。2026-11-20 主人再定：串口号同样
- * 不进改动清单（在串口列表里选 COM 口不算会话配置改动）。两者都必须和
- * 连接目标一样被排除在变脏判定与清单之外，否则动一下就凭空冒出一条改动。
+ * cn: 串口号（CONF_serline）同属这一类（2026-11-20 主人定：在串口列表里
+ * 选 COM 口不算会话配置改动）。2026-12-07 起，波特率/数据位/停止位/
+ * 校验位/流控改为会话页「串口配置」里的真实持久配置，不再排除。
  */
 static bool cn_is_connection_target(size_t key)
 {
     return key == CONF_host || key == CONF_port ||
         key == CONF_protocol || key == CONF_username ||
         key == CONF_keyfile || key == CONF_detached_cert ||
-        key == CONF_serspeed || key == CONF_serline;
+        key == CONF_serline;
 }
 
 /*
@@ -104,6 +101,11 @@ static const struct { int key; const char *cn; } cn_option_names[] = {
     { CONF_termspeed, "终端速度" },
     { CONF_xlat_capslockcyr, "Caps Lock 大小写按键用于 Cyrillic 切换" },
     { CONF_line_codepage, "远程字符集" },
+    { CONF_serspeed, "串口波特率" },
+    { CONF_serdatabits, "串口数据位" },
+    { CONF_serstopbits, "串口停止位" },
+    { CONF_serparity, "串口校验位" },
+    { CONF_serflow, "串口流控制" },
     { CONF_compression, "启用压缩" },
     { CONF_tcp_nodelay, "禁用 Nagle 算法(TCP_NODELAY 参数)" },
     { CONF_tcp_keepalives, "启用 TCP 保持活动连接(SO_KEEPALIVE 参数)" },

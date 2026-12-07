@@ -344,13 +344,17 @@ static void cn_style_snapshot_buttons(HWND hwnd)
         /*
          * cn: 组框底边收紧到「列表底 + 5px」——布局 ypos 给组框留的
          * 空隙偏大（历史遗留约 20px），主人指定收窄到 5px。
+         *
+         * 串口模式下这个组框会被 config.c 改名为「串口配置」，两种标题
+         * 都要认，否则串口页就拿不到组框、底部按钮行也不会跟着收。
          */
         HWND hgrp = NULL;
         h = 0;
         while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
             wchar_t text[64];
             GetWindowTextW(h, text, lenof(text));
-            if (cn_text_is(text, "已保存的会话")) {
+            if (cn_text_is(text, "已保存的会话") ||
+                cn_text_is(text, "串口配置")) {
                 hgrp = h;
                 break;
             }
@@ -1812,11 +1816,10 @@ bool do_config(Conf *conf)
 
     serial_fallback_reset();
     /*
-     * cn: 「连接/串口」页面已删除，数据位/停止位/校验/流控四项固定走
-     * 默认值。存量配置里若留有旧的非默认值，在这里归位 —— 必须在
-     * baseline 快照之前，否则这次归位会被记成用户的改动。
+     * cn: 串口参数（波特率 / 数据位 / 停止位 / 校验位 / 流控）已恢复为
+     * 会话页「串口配置」里的持久配置（2026-12-07），不再在打开配置框
+     * 时强制归位 —— 否则用户改过的值每次都被打回默认。
      */
-    cn_serial_params_reset(conf);
     /*
      * cn: 上一轮配置框里点开的「记录日志」开关一律作废。开关不再直接
      * 发起连接，用户点了取消/关窗后意图会残留，不清理会让下一次的
