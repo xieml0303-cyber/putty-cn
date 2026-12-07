@@ -223,6 +223,18 @@ bool cmdline_seat_verbose(Seat *seat) { return cmdline_verbose(); }
 bool cmdline_lp_verbose(LogPolicy *lp) { return cmdline_verbose(); }
 bool cmdline_loaded_session(void) { return loaded_session; }
 
+/*
+ * cn: 让自定义启动路径也被当成「命令行给了目标」（2026-12-07）。
+ *
+ * 任务栏「最近会话」点击后用 -cnrecent 传目标地址，本身不走标准的
+ * 主机参数解析；不在这里补标记的话，cmdline_host_ok() 会认为命令行
+ * 没给目标，反而弹出配置框。
+ */
+void cmdline_mark_host_argument(void)
+{
+    seen_hostname_argument = true;
+}
+
 static void set_protocol(Conf *conf, int protocol)
 {
     settings_set_default_protocol(protocol);

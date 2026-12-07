@@ -552,24 +552,18 @@ static IShellLink *make_shell_link(const char *appname,
 static IShellLink *make_recent_link(const struct recent_conn *rc)
 {
     IShellLink *ret;
-    const char *flag;
-    char *target, *args, *title, *desc;
+    char *args, *title, *desc;
 
-    switch (rc->protocol) {
-      case PROT_TELNET: flag = "-telnet"; break;
-      case PROT_RAW:    flag = "-raw";    break;
-      default:          flag = "-ssh";    break;
-    }
-
-    if (rc->username && *rc->username)
-        target = dupprintf("%s@%s", rc->username, rc->host);
-    else
-        target = dupstr(rc->host);
-
+    /*
+     * cn: 只传目标地址，用户名 / 密码 / 协议由程序启动时从最近连接
+     * 历史里取回（见 windows/putty.c 的 -cnrecent）。这样保存过的
+     * 密码能自动应答登录提示，同时密码不会出现在命令行或跳转列表
+     * 的缓存文件里（2026-12-07 主人反馈“只输账号不输密码”）。
+     */
     if (rc->port > 0)
-        args = dupprintf("%s %s -P %d", flag, target, rc->port);
+        args = dupprintf("-cnrecent %s|%d", rc->host, rc->port);
     else
-        args = dupprintf("%s %s", flag, target);
+        args = dupprintf("-cnrecent %s|0", rc->host);
 
     if (rc->port > 0)
         title = dupprintf("%s:%d", rc->host, rc->port);
@@ -580,7 +574,6 @@ static IShellLink *make_recent_link(const struct recent_conn *rc)
 
     ret = make_link(NULL, args, title, desc);
 
-    sfree(target);
     sfree(args);
     sfree(title);
     sfree(desc);

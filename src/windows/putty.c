@@ -43,6 +43,53 @@ static char *sftp_resume_src = NULL;
 static char *sftp_resume_dst = NULL;
 /* cn: -cn-autotest 配置框脚本化 smoke 测试的脚本路径 */
 static char *cn_autotest_script = NULL;
+/* cn: -cnrecent 任务栏「最近会话」快速连接目标（主机|端口）。 */
+static char *cn_recent_target = NULL;
+
+/*
+ * cn: 任务栏「最近会话」快速连接（2026-12-07 主人要求）。
+ *
+ * 跳转条目只带「主机|端口」，密码、用户名、协议都从最近连接历史里
+ * 取 —— 密码是 DPAPI 加密存的，这里拿到的是明文，直接交给
+ * cmdline_set_password 的自动应答槽位，SSH/Telnet 登录提示会自己填，
+ * 不再让用户手输。密码绝不出现在命令行或跳转列表缓存里。
+ */
+static void cn_recent_apply(Conf *conf, const char *target)
+{
+    char *copy = dupstr(target);
+    char *bar = strrchr(copy, '|');
+    int port = 0, n = 0, i;
+    struct recent_conn *conns;
+
+    if (bar) {
+        *bar = '\0';
+        port = atoi(bar + 1);
+    }
+
+    conns = get_recent_conns(&n);
+    for (i = 0; i < n; i++) {
+        if (strcmp(conns[i].host, copy) != 0)
+            continue;
+        if (port > 0 && conns[i].port > 0 && conns[i].port != port)
+            continue;
+
+        conf_set_int(conf, CONF_protocol,
+                     conns[i].protocol ? conns[i].protocol : PROT_SSH);
+        conf_set_str(conf, CONF_host, conns[i].host);
+        if (conns[i].port > 0)
+            conf_set_int(conf, CONF_port, conns[i].port);
+        else if (port > 0)
+            conf_set_int(conf, CONF_port, port);
+        if (conns[i].username && conns[i].username[0])
+            conf_set_str(conf, CONF_username, conns[i].username);
+        if (conns[i].password && conns[i].password[0])
+            cmdline_set_password(conns[i].password);
+        break;
+    }
+
+    free_recent_conns(conns, n);
+    sfree(copy);
+}
 
 /* cn: 自测入口，实现在 sftpxfer.c / sftpwin.c */
 void sftp_selftest_list(Conf *conf, const char *path);
@@ -301,6 +348,19 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
                     cn_autotest_script =
                         dupstr(cmdline_arg_to_str(arglist->args[arglistpos++]));
                 }
+            } else if (!strcmp(p, "-cnrecent")) {
+                /*
+                 * cn: 任务栏「最近会话」快速连接（2026-12-07）。
+                 * 用法：putty -cnrecent <主机|端口>
+                 * 用户名 / 密码 / 协议从最近连接历史里取回，见
+                 * cn_recent_apply。密码不上命令行、不进跳转列表缓存。
+                 */
+                if (!arglist->args[arglistpos]) {
+                    cmdline_error("%s 需要「主机|端口」参数", p);
+                } else {
+                    cn_recent_target = dupstr(
+                        cmdline_arg_to_str(arglist->args[arglistpos++]));
+                }
             } else if (*p != '-') {
                 cmdline_error("意外的参数 \"%s\"", p);
             } else {
@@ -310,6 +370,18 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
     }
 
     cmdline_run_saved(conf);
+
+    /*
+     * cn: -cnrecent 必须在这里才生效：所有参数处理完、保存的参数重放完，
+     * 才不会被别的参数覆盖。补上「命令行给了目标」的标记，启动流程
+     * 才会直接连接而不是弹配置框。
+     */
+    if (cn_recent_target) {
+        cn_recent_apply(conf, cn_recent_target);
+        sfree(cn_recent_target);
+        cn_recent_target = NULL;
+        cmdline_mark_host_argument();
+    }
 
     if (demo_config_box) {
         sesslist_demo_mode = true;

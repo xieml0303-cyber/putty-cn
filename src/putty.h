@@ -2674,6 +2674,8 @@ SeatPromptResult cmdline_get_passwd_input(
 bool cmdline_host_ok(Conf *);
 bool cmdline_verbose(void);
 bool cmdline_loaded_session(void);
+/* cn: 自定义启动路径（任务栏「最近会话」直连）也算命令行给了目标。 */
+void cmdline_mark_host_argument(void);
 
 /*
  * Abstraction provided by each platform to represent a command-line
