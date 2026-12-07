@@ -173,7 +173,7 @@ static HWND cn_find_button(HWND hwnd, const char *prop, const char *label)
     return NULL;
 }
 
-static void cn_style_snapshot_buttons(HWND hwnd)
+static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
 {
     HWND hdel, hinit, hlist = NULL, hlog, hlog2, hnew;
     HWND h = 0;
@@ -429,6 +429,12 @@ static void cn_style_snapshot_buttons(HWND hwnd)
          * 「凭据（密码）」框右侧，属于那一个 controlset 的成员；从这个
          * 函数里再动它会把两套定位打架，按钮会跑到老位置上。
          */
+
+        /*
+         * cn: 右侧「新目录 / 重置填写」已钉到终态，串口配置下拉框按
+         * 这两个按钮重新对齐（首行对新目录、末行对重置填写）。
+         */
+        cn_serial_ui_reposition(dp);
     }
 }
 
@@ -980,7 +986,7 @@ static void pds_initdialog_finish(PortableDialogStuff *pds)
     /* cn: startup box — shrink the Delete / 设置初始化 buttons and pin
      * them to the bottom of the session list box. */
     if (!pds->dp->apply_cb)
-        cn_style_snapshot_buttons(pds->dp->hwnd);
+        cn_style_snapshot_buttons(pds->dp->hwnd, pds->dp);
 
     /*
      * cn: 装好设置页跳转钩子，供 config.c 里「载入密钥」之类的
@@ -1639,7 +1645,7 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
                 RECT rl, ri;
                 GetWindowRect(cn_list, &rl);
                 GetWindowRect(cn_init, &ri);
-                cn_style_snapshot_buttons(hwnd);
+                cn_style_snapshot_buttons(hwnd, pds->dp);
                 GetWindowRect(cn_list, &rl);
                 GetWindowRect(cn_init, &ri);
                 if (rl.bottom != ri.bottom && ri.bottom - rl.bottom < 100) {
@@ -1767,7 +1773,7 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
              * controls, which resets the snapshot-button styling —
              * reapply it whenever we land back on the Session page. */
             if (!pds->dp->apply_cb)
-                cn_style_snapshot_buttons(hwnd);
+                cn_style_snapshot_buttons(hwnd, pds->dp);
 
             /* cn: 高亮页的「上移 / 下移」按列表上下边对齐。 */
             cn_align_highlight_buttons(hwnd);

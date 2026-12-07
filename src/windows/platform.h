@@ -702,6 +702,8 @@ bool do_config(Conf *);
  */
 bool cn_serial_ui_command(dlgparam *dp, WPARAM wparam, LPARAM lparam);
 void cn_serial_ui_leave(void);
+/* cn: 右侧按钮钉到终态后重排串口配置下拉框（首行对齐新目录、末行对齐重置填写）。 */
+void cn_serial_ui_reposition(dlgparam *dp);
 bool do_reconfig(HWND, Conf *, int, void (*)(void *), void *);
 void showeventlog(HWND);
 void showabout(HWND);

@@ -11,6 +11,6 @@
  * 「主.次.修订」，修订位取 1；精确的「cn9.0.001」由 TEXTVER 承担，
  * 界面标题与事件日志看到的都是它。
  */
-#define TEXTVER "cn9.0.103"
-#define SSHVER "-CN9.0.103"
-#define BINARY_VERSION 9,0,103,0
+#define TEXTVER "cn9.0.105"
+#define SSHVER "-CN9.0.105"
+#define BINARY_VERSION 9,0,105,0

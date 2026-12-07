@@ -2665,6 +2665,94 @@ static void cn_ser_ui_sync(dlgparam *dlg)
 }
 
 /*
+ * cn: 串口配置行的纵向锚点：第一行对齐右侧「新目录」按钮，最后一行
+ * 对齐「重置填写」按钮（两按钮的终态位置由 dialog.c 的
+ * cn_style_snapshot_buttons 钉好后再调 cn_serial_ui_reposition 重排）。
+ * 中会话配置框里没有这两个按钮时，退回在列表矩形内均分。
+ */
+static void cn_ser_ui_anchors(struct sessionsaver_data *ssd, dlgparam *dlg,
+                              const RECT *lr, int *first_cy, int *step)
+{
+    HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
+    HWND hnew = NULL, hreset = NULL;
+    RECT rn, rr;
+
+    if (dlgwnd && ssd->newfolderbutton) {
+        int b = dlg_get_ctrl_base_id(dlg, ssd->newfolderbutton);
+        if (b >= 0)
+            hnew = GetDlgItem(dlgwnd, b);
+    }
+    if (dlgwnd && ssd->resetbutton) {
+        int b = dlg_get_ctrl_base_id(dlg, ssd->resetbutton);
+        if (b >= 0)
+            hreset = GetDlgItem(dlgwnd, b);
+    }
+
+    if (hnew && hreset && GetWindowRect(hnew, &rn) &&
+        GetWindowRect(hreset, &rr)) {
+        MapWindowPoints(NULL, dlgwnd, (POINT *)&rn, 2);
+        MapWindowPoints(NULL, dlgwnd, (POINT *)&rr, 2);
+        *first_cy = (rn.top + rn.bottom) / 2;
+        *step = ((rr.top + rr.bottom) / 2 - *first_cy) /
+            (CN_SER_CTRL_COUNT - 1);
+    } else {
+        *first_cy = lr->top + 14;
+        *step = ((lr->bottom - 14) - *first_cy) / (CN_SER_CTRL_COUNT - 1);
+    }
+    /* 布局尚未终态时不要挤成一团。 */
+    if (*step < 20)
+        *step = 20;
+}
+
+static void cn_ser_ui_layout(struct sessionsaver_data *ssd, dlgparam *dlg)
+{
+    HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
+    HWND listwnd;
+    RECT lr;
+    int base, first_cy, step, i;
+
+    if (!ssd || !dlgwnd || !cn_ser_combo[0] || !IsWindow(cn_ser_combo[0]))
+        return;
+    base = ssd->listbox ? dlg_get_ctrl_base_id(dlg, ssd->listbox) : -1;
+    if (base < 0)
+        return;
+    listwnd = GetDlgItem(dlgwnd, base + 1);
+    if (!listwnd || !GetWindowRect(listwnd, &lr))
+        return;
+    MapWindowPoints(NULL, dlgwnd, (POINT *)&lr, 2);
+
+    cn_ser_ui_anchors(ssd, dlg, &lr, &first_cy, &step);
+
+    for (i = 0; i < CN_SER_CTRL_COUNT; i++) {
+        int cy = first_cy + i * step;
+        RECT r;
+
+        if (cn_ser_label[i] && IsWindow(cn_ser_label[i]) &&
+            GetWindowRect(cn_ser_label[i], &r)) {
+            MapWindowPoints(NULL, dlgwnd, (POINT *)&r, 2);
+            SetWindowPos(cn_ser_label[i], NULL, r.left,
+                         cy - (r.bottom - r.top) / 2, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (cn_ser_combo[i] && IsWindow(cn_ser_combo[i]) &&
+            GetWindowRect(cn_ser_combo[i], &r)) {
+            MapWindowPoints(NULL, dlgwnd, (POINT *)&r, 2);
+            SetWindowPos(cn_ser_combo[i], NULL, r.left,
+                         cy - (r.bottom - r.top) / 2, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/*
+ * cn: dialog.c 把右侧按钮钉到终态后调本函数重排下拉框。
+ */
+void cn_serial_ui_reposition(dlgparam *dlg)
+{
+    cn_ser_ui_layout(cn_session_ssd, dlg);
+}
+
+/*
  * cn: 在隐藏的历史列表框区域上创建 5 行「标签 + 下拉框」。
  *
  * 这些是原生 ComboBox，不属于 ctrlbox 布局体系（布局高度仍是原列表框
@@ -2677,6 +2765,8 @@ static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg)
     HWND listwnd;
     RECT lr;
     HFONT font;
+    TEXTMETRICW tm;
+    int label_h = 22;
     int base, i;
 
     if (cn_ser_combo[0] && IsWindow(cn_ser_combo[0]) &&
@@ -2694,14 +2784,25 @@ static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg)
         return;
     MapWindowPoints(NULL, dlgwnd, (POINT *)&lr, 2);
 
-    font = (HFONT)SendMessageW(listwnd, WM_GETFONT, 0, 0);
+    /*
+     * 字体优先用对话框自己的字体（与其余控件一致、行高正常）；列表是
+     * 自绘大字号，直接拿它的字体做标签会把文字截掉半截。
+     */
+    font = (HFONT)SendMessageW(dlgwnd, WM_GETFONT, 0, 0);
+    if (!font)
+        font = (HFONT)SendMessageW(listwnd, WM_GETFONT, 0, 0);
     if (!font)
         font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    {
+        HDC hdc = GetDC(dlgwnd);
+        HFONT old = (HFONT)SelectObject(hdc, font);
+        if (GetTextMetricsW(hdc, &tm))
+            label_h = tm.tmHeight + 6;
+        SelectObject(hdc, old);
+        ReleaseDC(dlgwnd, hdc);
+    }
 
     for (i = 0; i < CN_SER_CTRL_COUNT; i++) {
-        int rowtop = lr.top + i * (lr.bottom - lr.top) / CN_SER_CTRL_COUNT;
-        int rowbot = lr.top + (i + 1) * (lr.bottom - lr.top) /
-            CN_SER_CTRL_COUNT;
         int combo_w = 150;
         int label_w = (lr.right - lr.left) - combo_w - 24;
         wchar_t *wlabel = dup_mb_to_wc(CP_UTF8, cn_ser_row_label[i]);
@@ -2712,9 +2813,8 @@ static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg)
 
         cn_ser_label[i] = CreateWindowExW(
             0, L"STATIC", wlabel,
-            WS_CHILD | WS_VISIBLE | SS_LEFT,
-            lr.left + 8, rowtop + (rowbot - rowtop - 20) / 2,
-            label_w, 20,
+            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
+            lr.left + 8, lr.top, label_w, label_h,
             dlgwnd, (HMENU)(INT_PTR)(CN_SER_CTRL_ID_BASE + 100 + i),
             GetModuleHandle(NULL), NULL);
         sfree(wlabel);
@@ -2723,8 +2823,7 @@ static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg)
             0, L"COMBOBOX", NULL,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
             CBS_DROPDOWNLIST,
-            lr.right - combo_w - 8,
-            rowtop + (rowbot - rowtop - 24) / 2,
+            lr.right - combo_w - 8, lr.top,
             combo_w, 240,
             dlgwnd, (HMENU)(INT_PTR)(CN_SER_CTRL_ID_BASE + i),
             GetModuleHandle(NULL), NULL);
@@ -2741,6 +2840,7 @@ static void cn_ser_ui_create(struct sessionsaver_data *ssd, dlgparam *dlg)
         }
     }
 
+    cn_ser_ui_layout(ssd, dlg);
     cn_ser_ui_sync(dlg);
 }
 
