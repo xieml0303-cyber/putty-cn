@@ -6033,6 +6033,12 @@ void setup_config_box(struct controlbox *b, bool midsession,
     ctrl_columns(s, 2, 82, 18);
     hd->listbox = ctrl_listbox(s, "规则(L)：", 'l',
                                HELPCTX(no_help), hl_handler, P(hd));
+    /*
+     * cn: 必须显式限定在左列。ctrl_new 默认让控件横跨整套列（这里是 2
+     * 列），不限定的话列表会吃满整行，右侧两个按钮就被推到列表下方，
+     * 页面反而更高（2026-12-07 主人截图）。
+     */
+    hd->listbox->column = 0;
     hd->listbox->listbox.height = 4;
     hd->listbox->listbox.ncols = 3;
     hd->listbox->listbox.percentages = snewn(3, int);
