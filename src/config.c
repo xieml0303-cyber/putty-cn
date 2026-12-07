@@ -2673,17 +2673,18 @@ static void cn_ser_ui_sync(dlgparam *dlg)
 }
 
 /*
- * cn: 串口配置行的纵向锚点：第一行对齐右侧「新目录」按钮，最后一行
- * 对齐「重置填写」按钮（两按钮的终态位置由 dialog.c 的
+ * cn: 串口配置行的纵向锚点：第一行对齐右侧列表顶部的「重置填写」，
+ * 最后一行对齐列表底部的「删除」（位置由 dialog.c 的
  * cn_style_snapshot_buttons 钉好后再调 cn_serial_ui_reposition 重排）。
- * 中会话配置框里没有这两个按钮时，退回在列表矩形内均分。
+ * 中会话配置框里没有这些按钮时，退回在列表矩形内均分。
  */
 static void cn_ser_ui_anchors(struct sessionsaver_data *ssd, dlgparam *dlg,
                               const RECT *lr, int *first_cy, int *step)
 {
     HWND dlgwnd = (HWND)dlg_get_platform_window(dlg);
-    HWND hnew = NULL, hreset = NULL;
-    RECT rn, rr;
+    HWND hnew = NULL, hreset = NULL, hdel = NULL;
+    HWND htop, hbottom;
+    RECT rt, rb;
 
     if (dlgwnd && ssd->newfolderbutton) {
         int b = dlg_get_ctrl_base_id(dlg, ssd->newfolderbutton);
@@ -2695,13 +2696,22 @@ static void cn_ser_ui_anchors(struct sessionsaver_data *ssd, dlgparam *dlg,
         if (b >= 0)
             hreset = GetDlgItem(dlgwnd, b);
     }
+    if (dlgwnd && ssd->delbutton) {
+        int b = dlg_get_ctrl_base_id(dlg, ssd->delbutton);
+        if (b >= 0)
+            hdel = GetDlgItem(dlgwnd, b);
+    }
 
-    if (hnew && hreset && GetWindowRect(hnew, &rn) &&
-        GetWindowRect(hreset, &rr)) {
-        MapWindowPoints(NULL, dlgwnd, (POINT *)&rn, 2);
-        MapWindowPoints(NULL, dlgwnd, (POINT *)&rr, 2);
-        *first_cy = (rn.top + rn.bottom) / 2;
-        *step = ((rr.top + rr.bottom) / 2 - *first_cy) /
+    /* 顶部是「重置填写」，底部是「删除」（无删除时退回新目录）。 */
+    htop = hreset ? hreset : hnew;
+    hbottom = hdel ? hdel : hnew;
+
+    if (htop && hbottom && GetWindowRect(htop, &rt) &&
+        GetWindowRect(hbottom, &rb)) {
+        MapWindowPoints(NULL, dlgwnd, (POINT *)&rt, 2);
+        MapWindowPoints(NULL, dlgwnd, (POINT *)&rb, 2);
+        *first_cy = (rt.top + rt.bottom) / 2;
+        *step = ((rb.top + rb.bottom) / 2 - *first_cy) /
             (CN_SER_CTRL_COUNT - 1);
     } else {
         *first_cy = lr->top + 14;

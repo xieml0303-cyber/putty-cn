@@ -229,8 +229,10 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
         }
     }
 
-    /* Pin 删除 to the top of the history list box (next to the
-     * entries it acts on), 重置填写 to the bottom. */
+    /*
+     * cn: 「重置填写」贴在历史列表顶，「新目录 / 删除」整体挪到列表底
+     * （2026-12-07 主人要求与原来的上下位置对调）。
+     */
     if (hlist) {
         RECT rl, rd, ri;
         GetWindowRect(hlist, &rl);
@@ -245,34 +247,38 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
         POINT p1 = { rd.left, rd.top }, p2 = { ri.left, ri.top };
         ScreenToClient(hwnd, &p1);
         ScreenToClient(hwnd, &p2);
-        int dy_top = rl.top - rd.top;
-        int del_bottom;
-        int dy_bottom = rl.bottom - (ri.bottom - ri.top) - ri.top;
+        int init_bottom, block_top;
 
-        if (hnew) {
-            /*
-             * cn: 「新目录」压在列表顶、「删除」退到它正下方 —— 主人
-             * 指定新目录在删除上方。两者同列同宽，间距 4px 贴合这一列
-             * 原本的视觉密度。
-             */
-            RECT rn;
-            GetWindowRect(hnew, &rn);
-            SetWindowPos(hnew, NULL, p1.x, p1.y + dy_top, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER);
-            del_bottom = p1.y + dy_top + (rn.bottom - rn.top) + 4;
-            SetWindowPos(hdel, NULL, p1.x, del_bottom, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER);
-            del_bottom += rd.bottom - rd.top;
-        } else {
-            SetWindowPos(hdel, NULL, p1.x, p1.y + dy_top, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER);
-            del_bottom = p1.y + dy_top + (rd.bottom - rd.top);
-        }
-        SetWindowPos(hinit, NULL, p2.x, p2.y + dy_bottom, 0, 0,
+        /*
+         * 「重置填写」放到列表顶。
+         */
+        SetWindowPos(hinit, NULL, p2.x, p2.y + (rl.top - ri.top), 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
+        init_bottom = p2.y + (rl.top - ri.top) +
+            (ri.bottom - ri.top);
+
+        /*
+         * 「新目录 / 删除」放到列表底：删除贴列表底边，新目录压在它
+         * 上方 4px。
+         */
+        {
+            RECT rn = {0};
+            int del_top = p1.y + (rl.bottom - rd.bottom);
+            int new_top = del_top;
+
+            if (hnew) {
+                GetWindowRect(hnew, &rn);
+                new_top = del_top - (rn.bottom - rn.top) - 4;
+                SetWindowPos(hnew, NULL, p1.x, new_top, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER);
+            }
+            SetWindowPos(hdel, NULL, p1.x, del_top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER);
+            block_top = hnew ? new_top : del_top;
+        }
         /*
          * cn: 「记录日志」和「保存会话」两个复选框作为一个整体排布在
-         * 删除与重置填写之间的空档里。
+         * 「重置填写」与底部「新目录 / 删除」之间的空档里。
          *
          * 关键：不要分别按空档算各自位置（那会把两框拆散，一个留在中段、
          * 一个掉到底部按钮行）。两框在布局系统里本就是同一列、上下紧邻，
@@ -316,9 +322,9 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
             }
             height = bottom - top;
 
-            /* 空档范围（客户区 y）：删除底 → 重置填写顶。 */
-            slot_top = del_bottom + 4;
-            slot_h = (p2.y + dy_bottom) - slot_top - 4;
+            /* 空档范围（客户区 y）：重置填写底 → 新目录/删除块顶。 */
+            slot_top = init_bottom + 4;
+            slot_h = block_top - slot_top - 4;
             shift = slot_top + (slot_h - height) / 2 - top;
 
             if (first)
