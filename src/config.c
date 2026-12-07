@@ -2184,6 +2184,14 @@ static void cn_sync_serial_ui(struct sessionsaver_data *ssd, dlgparam *dlg,
 
     cn_set_saved_group_title(dlg, serial);
 
+    /*
+     * cn: 串口模式下历史列表被隐藏，「新目录 / 删除」没有作用对象，
+     * 统一置灰成不可点态；切回网络协议再恢复。muted 只是视觉样式，
+     * 点击仍会派发，真正的拦截在 sessionsaver_handler 里。
+     */
+    set_button_muted(dlg, ssd->newfolderbutton, serial);
+    set_button_muted(dlg, ssd->delbutton, serial);
+
     if (base >= 0 && dlgwnd)
         listwnd = GetDlgItem(dlgwnd, base + 1);
 
@@ -4132,9 +4140,11 @@ static void sessionsaver_handler(dlgcontrol *ctrl, dlgparam *dlg,
                 }
             }
         } else if (!ssd->midsession &&
+                   conf_get_int(conf, CONF_protocol) != PROT_SERIAL &&
                    ssd->newfolderbutton && ctrl == ssd->newfolderbutton) {
             cn_new_folder(ssd, dlg);
         } else if (!ssd->midsession &&
+                   conf_get_int(conf, CONF_protocol) != PROT_SERIAL &&
                    ssd->delbutton && ctrl == ssd->delbutton) {
             int i = dlg_listbox_index(ssd->listbox, dlg);
             if (i < 0) {
