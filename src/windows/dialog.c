@@ -429,6 +429,67 @@ static void cn_style_snapshot_buttons(HWND hwnd)
 }
 
 /*
+ * cn: 「窗口/高亮」页的列表按钮对齐（2026-12-07 主人要求）。
+ *
+ * 布局系统只会把同一列里的「上移 / 下移」按默认间距往下堆，堆出来的
+ * 高度和旁边的规则列表框对不齐：上移的顶边高出一截，下移的底边又
+ * 收得太早。切页之后按列表的实际矩形重摆一次 —— 上移顶边贴列表顶边，
+ * 下移底边贴列表底边，中间的空隙自然分到两个按钮之间。
+ *
+ * 只在这一页生效：找不到列表、或找不到这两个按钮（别的页面）就静默
+ * 返回，不影响任何其他画面。
+ */
+static void cn_align_highlight_buttons(HWND hwnd)
+{
+    HWND list = NULL, up = NULL, down = NULL, h = NULL;
+    RECT rl, ru, rd;
+    POINT tl, bl, pu, pd;
+    int uh, dh;
+
+    while ((h = FindWindowEx(hwnd, h, "ListBox", NULL)) != NULL) {
+        if (GetWindowLong(h, GWL_STYLE) & LBS_NOTIFY) {
+            list = h;
+            break;
+        }
+    }
+    if (!list)
+        return;
+
+    h = NULL;
+    while ((h = FindWindowEx(hwnd, h, "Button", NULL)) != NULL) {
+        wchar_t text[64];
+        GetWindowTextW(h, text, lenof(text));
+        if (cn_text_is(text, "上移"))
+            up = h;
+        else if (cn_text_is(text, "下移"))
+            down = h;
+    }
+    if (!up || !down)
+        return;
+
+    if (!GetWindowRect(list, &rl) || !GetWindowRect(up, &ru) ||
+        !GetWindowRect(down, &rd))
+        return;
+
+    uh = ru.bottom - ru.top;
+    dh = rd.bottom - rd.top;
+    tl.x = rl.left; tl.y = rl.top;
+    bl.x = rl.left; bl.y = rl.bottom;
+    pu.x = ru.left; pu.y = ru.top;
+    pd.x = rd.left; pd.y = rd.top;
+    ScreenToClient(hwnd, &tl);
+    ScreenToClient(hwnd, &bl);
+    ScreenToClient(hwnd, &pu);
+    ScreenToClient(hwnd, &pd);
+
+    /* 上移：顶边贴列表顶边；下移：底边贴列表底边。x 保持布局给的值。 */
+    SetWindowPos(up, NULL, pu.x, tl.y, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(down, NULL, pd.x, bl.y - dh, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/*
  * cn: Save-confirmation prompt for the save button, showing the list
  * of changes about to be persisted. Returns true to go ahead.
  */
@@ -1682,6 +1743,9 @@ static INT_PTR GenericMainDlgProc(HWND hwnd, UINT msg, WPARAM wParam,
              * reapply it whenever we land back on the Session page. */
             if (!pds->dp->apply_cb)
                 cn_style_snapshot_buttons(hwnd);
+
+            /* cn: 高亮页的「上移 / 下移」按列表上下边对齐。 */
+            cn_align_highlight_buttons(hwnd);
 
             /*
              * cn: 投递延迟重绘图标（见 WM_CN_REDRAW_ICONS 说明）。
