@@ -317,40 +317,31 @@ static struct kexinit_algorithm *ssh2_kexinit_addalg(
 
 bool ssh2_common_filter_queue(PacketProtocolLayer *ppl)
 {
-    static const char *const ssh2_disconnect_reasons[] = {
-        NULL,
-        "主机不允许连接",
-        "协议错误",
-        "密钥交换失败",
-        "主机认证失败",
-        "MAC 校验错误",
-        "压缩错误",
-        "服务不可用",
-        "不支持的协议版本",
-        "主机密钥无法验证",
-        "连接已断开",
-        "由应用层断开",
-        "连接数过多",
-        "用户取消认证",
-        "没有更多可用的认证方式",
-        "非法的用户名",
-    };
-
     PktIn *pktin;
     ptrlen msg;
-    int reason;
 
     while ((pktin = pq_peek(ppl->in_pq)) != NULL) {
         switch (pktin->type) {
           case SSH2_MSG_DISCONNECT:
-            reason = get_uint32(pktin);
+            /*
+             * cn: 断开原因码（「类型 N（……）」）整段不再展示
+             * （2026-12-05 主人要求）—— 弹窗与终端都只保留「说明」
+             * 和「服务器原话」两段。原因码仍必须读出来，否则后面的
+             * get_string 会从错误的位置解析。
+             */
+            get_uint32(pktin);
             msg = get_string(pktin);
+            /*
+             * 服务器原话常以换行结尾（OpenSSH 等），原样包进引号会
+             * 让右引号孤零零掉到下一行。先掐掉末尾换行再显示。
+             */
+            while (msg.len > 0 &&
+                   (((const char *)msg.ptr)[msg.len - 1] == '\n' ||
+                    ((const char *)msg.ptr)[msg.len - 1] == '\r'))
+                msg.len--;
 
             ssh_remote_error(
-                ppl->ssh, "远端发来断开连接消息\n"
-                "类型 %d（%s）：\n\"%.*s\"", reason,
-                ((reason > 0 && reason < lenof(ssh2_disconnect_reasons)) ?
-                 ssh2_disconnect_reasons[reason] : "未知"),
+                ppl->ssh, "远端发来断开连接消息\n\"%.*s\"",
                 PTRLEN_PRINTF(msg));
             /* don't try to pop the queue, because we've been freed! */
             return true;               /* indicate that we've been freed */

@@ -544,6 +544,9 @@ static SeatPromptResult win_seat_get_userpass_input(Seat *seat, prompts_t *p);
 static void win_seat_notify_remote_exit(Seat *seat);
 static void win_seat_notify_session_started(Seat *seat);
 static void cn_set_offline_title(WinGuiSeat *wgs);
+/* cn: 离线变暗覆盖层的开关与尺寸同步（实现见下方 hinst 之后）。 */
+static void cn_set_dim(WinGuiSeat *wgs, bool dim);
+static void cn_dim_sync_size(WinGuiSeat *wgs);
 /*
  * cn: 主菜单栏两项运行态开关的置灰同步。定义在 close_session 之前，
  * 但 start_backend 比它们更早调用，故先声明。
@@ -687,6 +690,12 @@ static void start_backend(WinGuiSeat *wgs)
     wgs->session_closed = false;
 
     /*
+     * cn: 重新连上（含首次连接）就撤销离线变暗，终端恢复正常亮度。
+     * 首次连接时覆盖层还不存在，cn_set_dim 内部会直接返回。
+     */
+    cn_set_dim(wgs, false);
+
+    /*
      * cn: 连接建立后主菜单栏两项要切到在线态 —— 「重启会话」置灰
      * （在线重启没意义），「开始记录日志」放开（有会话可记了）。
      * 重启路径也走这里，所以离线期间置灰的那两项会被重新算一遍。
@@ -719,6 +728,13 @@ static void cn_set_offline_title(WinGuiSeat *wgs)
     win_set_icon_title(&wgs->termwin, newtitle, CP_UTF8);
     win_set_title(&wgs->termwin, newtitle, CP_UTF8);
     sfree(newtitle);
+
+    /*
+     * cn: 标题一旦落到「已离线」，终端整体也压暗一档 —— 所有离线
+     * 路径（致命错误、连接关闭、远端退出）都汇聚到本函数，挂在这里
+     * 就不会漏。重连成功时由 start_backend 撤销，见 cn_set_dim。
+     */
+    cn_set_dim(wgs, true);
 }
 
 /*
@@ -919,6 +935,97 @@ char *terminal_window_class_a(void)
 
 HINSTANCE hinst;
 
+/*
+ * cn: 离线变暗覆盖层（2026-12-05 主人提出）。
+ *
+ * 会话断开后整个终端界面压暗一档，让「已离线」一眼可辨；点
+ * 「重启会话」重新连上后恢复正常亮度。
+ *
+ * 做法是在终端客户区上盖一个纯黑的分层子窗口，靠整体 alpha 调暗
+ * 底下的内容。不改终端的绘制逻辑，也不动配色表 —— 恢复时只要把
+ * 覆盖层隐藏，终端立刻回到原样，不存在「调过的颜色忘了还原」。
+ *
+ * 注意：WS_EX_LAYERED 用在子窗口上需要 Windows 8 及以上；Win7 及
+ * 更早会退化成不显示，也就是「不变暗」，对照明与功能均无影响。
+ */
+#define CN_DIM_ALPHA 90          /* 90/255 ≈ 35% 黑，整体压暗一档 */
+
+static LRESULT CALLBACK cn_dim_proc(HWND hwnd, UINT message,
+                                    WPARAM wparam, LPARAM lparam)
+{
+    switch (message) {
+      case WM_ERASEBKGND:
+        return 1;               /* 整片在 WM_PAINT 里填，避免擦底色闪 */
+      case WM_PAINT: {
+        PAINTSTRUCT ps;
+        RECT r;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        GetClientRect(hwnd, &r);
+        FillRect(hdc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        EndPaint(hwnd, &ps);
+        return 0;
+      }
+      case WM_NCHITTEST:
+        return HTTRANSPARENT;   /* 鼠标穿透，终端与滚动条照常可点 */
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static void cn_dim_create(WinGuiSeat *wgs)
+{
+    static const wchar_t classname[] = L"PuTTYCnDim";
+    HINSTANCE inst = GetModuleHandle(NULL);
+    WNDCLASSW wc;
+
+    if (!GetClassInfoW(inst, classname, &wc)) {
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = cn_dim_proc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.lpszClassName = classname;
+        RegisterClassW(&wc);
+    }
+
+    wgs->dim_hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        classname, NULL, WS_CHILD | WS_CLIPSIBLINGS,
+        0, 0, 0, 0, wgs->term_hwnd, NULL, inst, NULL);
+    if (wgs->dim_hwnd)
+        SetLayeredWindowAttributes(wgs->dim_hwnd, 0, CN_DIM_ALPHA,
+                                   LWA_ALPHA);
+}
+
+static void cn_dim_sync_size(WinGuiSeat *wgs)
+{
+    RECT r;
+
+    if (!wgs || !wgs->dimmed || !wgs->dim_hwnd || !wgs->term_hwnd)
+        return;
+    GetClientRect(wgs->term_hwnd, &r);
+    SetWindowPos(wgs->dim_hwnd, HWND_TOP, 0, 0,
+                 r.right - r.left, r.bottom - r.top,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+static void cn_set_dim(WinGuiSeat *wgs, bool dim)
+{
+    if (!wgs || !wgs->term_hwnd)
+        return;
+
+    if (dim) {
+        if (!wgs->dim_hwnd)
+            cn_dim_create(wgs);
+        if (!wgs->dim_hwnd)
+            return;             /* 创建失败：静默降级为不变暗 */
+        wgs->dimmed = true;
+        cn_dim_sync_size(wgs);
+    } else {
+        wgs->dimmed = false;
+        if (wgs->dim_hwnd)
+            ShowWindow(wgs->dim_hwnd, SW_HIDE);
+    }
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     MSG msg;
@@ -994,6 +1101,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         sfree(str);
         return 1;
     }
+
+    /*
+     * cn: 启动时按保存会话重建「最近会话」跳转列表（2026-12-07）。
+     * 条目名称取自会话配置（串口 / 主机:端口），配置变了旧标题会
+     * 过时，这里重建一次即可跟上。必须在 CoInitialize 之后，跳转
+     * 列表的 COM 对象才创建得出来。
+     */
+    refresh_jumplist();
 
     /*
      * Process the command line.
@@ -1792,6 +1907,67 @@ static void wintw_set_raw_mouse_mode_pointer(TermWin *tw, bool activate)
 }
 
 /*
+ * cn: 把内部 UTF-8 文本转成终端当前行编码。
+ *
+ * 终端是按 line_codepage 解释送进去的字节的：UTF-8 会话（现代 Linux
+ * 默认）直接原样写；GBK 等老会话若写 UTF-8 就会显示成乱码。line_codepage
+ * 尚未确定（0）时按 UTF-8 处理。
+ */
+static char *cn_term_encode(WinGuiSeat *wgs, const char *utf8)
+{
+    int cp = wgs->ucsdata.line_codepage;
+    wchar_t *w;
+    char *ret;
+
+    if (cp <= 0 || cp == CP_UTF8)
+        return dupstr(utf8);
+    w = dup_mb_to_wc(CP_UTF8, utf8);
+    ret = dup_wc_to_mb(cp, w, "?");
+    sfree(w);
+    return ret;
+}
+
+/*
+ * cn: 把后端错误文本整理成终端里的多行提示。
+ *
+ * 后端的致命错误自带换行（SSH 断开消息现在是「说明」+「服务器原话」
+ * 两段）。终端里裸 \n 只下移不回列，直接用会顶在上一行结尾的列上，
+ * 缩进错乱。这里把所有换行统一成 \r\n，并去掉每行首尾空白与空行，
+ * 让每一段都从第 0 列干净地另起一行。
+ */
+static char *cn_break_lines(const char *text)
+{
+    size_t cap = strlen(text) * 3 + 1;
+    char *ret = snewn(cap, char), *d = ret;
+    const char *s = text;
+
+    while (*s) {
+        const char *eol = s, *end;
+
+        while (*eol && *eol != '\r' && *eol != '\n')
+            eol++;
+        end = eol;
+        while (end > s && (end[-1] == ' ' || end[-1] == '\t'))
+            end--;
+        while (s < end && (*s == ' ' || *s == '\t'))
+            s++;
+        if (end > s) {
+            if (d != ret) {
+                *d++ = '\r';
+                *d++ = '\n';
+            }
+            memcpy(d, s, end - s);
+            d += end - s;
+        }
+        s = eol;
+        while (*s == '\r' || *s == '\n')
+            s++;
+    }
+    *d = '\0';
+    return ret;
+}
+
+/*
  * Print a message box and close the connection.
  */
 static void win_seat_connection_fatal(Seat *seat, const char *msg)
@@ -1804,6 +1980,28 @@ static void win_seat_connection_fatal(Seat *seat, const char *msg)
      * 标题还停在「正在连接...」。
      */
     cn_set_offline_title(wgs);
+
+    /*
+     * cn: 终端里再留一行红字（2026-12-05 主人要求，仿 MobaXterm）。
+     * 原版断开只弹一个框，框关掉后终端静悄悄，看不出什么时候断的、
+     * 为什么断。这里先复位颜色再写亮红，末尾恢复默认，免得后续输出
+     * 全被染红。
+     *
+     * 必须在弹框之前写完并强制重绘：MessageBox 是模态的，会堵住
+     * 消息循环，等用户点确定才画的话弹框期间终端还是旧画面。
+     */
+    {
+        char *body = cn_break_lines(msg ? msg : "");
+        char *raw = dupprintf(
+            "\r\n\033[0m\033[1;31m*** 连接已断开：%s\033[0m\r\n", body);
+        sfree(body);
+        char *line = cn_term_encode(wgs, raw);
+        sfree(raw);
+        term_data(wgs->term, line, strlen(line));
+        sfree(line);
+        term_update(wgs->term);
+    }
+
     show_mouseptr(wgs, true);
     cn_message_box(wgs->term_hwnd, msg, title, MB_ICONERROR | MB_OK);
     sfree(title);
@@ -4159,6 +4357,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
         sys_cursor_update(wgs);
         break;
       case WM_SIZE:
+        /*
+         * cn: 覆盖层跟着终端客户区走。放在最前面，是因为下面全屏
+         * 相关分支有几处提前 return 0，挂太靠后会漏掉这些尺寸变化。
+         */
+        cn_dim_sync_size(wgs);
         resize_action = conf_get_int(wgs->conf, CONF_resize_action);
         term_notify_minimised(wgs->term, wParam == SIZE_MINIMIZED);
         {

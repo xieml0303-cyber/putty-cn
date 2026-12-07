@@ -1204,6 +1204,11 @@ bool ssh1_common_filter_queue(PacketProtocolLayer *ppl)
         switch (pktin->type) {
           case SSH1_MSG_DISCONNECT:
             msg = get_string(pktin);
+            /* cn: 服务器原话末尾的换行会让右引号单独成行，先掐掉。 */
+            while (msg.len > 0 &&
+                   (((const char *)msg.ptr)[msg.len - 1] == '\n' ||
+                    ((const char *)msg.ptr)[msg.len - 1] == '\r'))
+                msg.len--;
             ssh_remote_error(ppl->ssh,
                              "远端发来断开连接消息：\n\"%.*s\"",
                              PTRLEN_PRINTF(msg));

@@ -66,6 +66,14 @@ struct WinGuiSeat {
     HWND term_hwnd;
 
     /*
+     * cn: 离线变暗覆盖层。会话断开后盖在终端客户区上的黑色分层子
+     * 窗口，用整体 alpha 把界面压暗一档；重连成功后隐藏恢复。
+     * dimmed 记录逻辑状态，WM_SIZE 时据此决定要不要同步覆盖层尺寸。
+     */
+    HWND dim_hwnd;
+    bool dimmed;
+
+    /*
      * The IME context this window had before we detached it, so the
      * terminal window can be kept in plain-ASCII input mode and the
      * context restored when the window is destroyed.
