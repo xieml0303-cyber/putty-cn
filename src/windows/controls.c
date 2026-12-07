@@ -28,7 +28,13 @@
 #define GAPBETWEEN 3
 #define GAPWITHIN 1
 #define GAPXBOX 7
-#define GAPYBOX 4
+/*
+ * cn: 组框上下留白 4→3 DU（2026-12-07）。配置框模板高度固定，中文
+ * 页面内容普遍比英文高；「窗口/外观」「窗口/高亮」两页的底部控件
+ * 会压到全局按钮行上。每个组框各收 3 DU（顶部 1、底部 2），这两页
+ * 的四个/两个组框分别省 12/6 DU，其余页面只是略微收紧，不影响观感。
+ */
+#define GAPYBOX 3
 #define DLGWIDTH 168
 #define STATICHEIGHT 8
 #define TITLEHEIGHT 12

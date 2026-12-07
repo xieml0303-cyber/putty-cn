@@ -5771,7 +5771,12 @@ void setup_config_box(struct controlbox *b, bool midsession,
 
     s = ctrl_getset(b, "窗口/外观", "cursor",
                     "调整光标的使用方式");
-    ctrl_radiobuttons(s, "光标外观：", NO_SHORTCUT, 3,
+    /*
+     * cn: 「光标外观：」不再单独占一行（2026-12-07）。标签行白占 9 DU，
+     * 本页正是被这一行顶到全局按钮行上的；组框标题「调整光标的使用
+     * 方式」已经说明这三个选项是什么，去掉标签不影响理解。
+     */
+    ctrl_radiobuttons(s, NULL, NO_SHORTCUT, 3,
                       HELPCTX(appearance_cursor),
                       conf_radiobutton_handler,
                       I(CONF_cursor_type),
@@ -6010,16 +6015,22 @@ void setup_config_box(struct controlbox *b, bool midsession,
                   HELPCTX(no_help), conf_checkbox_handler,
                   I(CONF_hl_alt_screen));
     /*
-     * cn: 说明文字压成两行以内，列表高度也收一档 —— 这一页控件本来就
-     * 多，原来三行说明 + 5 行列表把底部两行按钮挤到全局按钮行上，
-     * 文字互相压住（2026-12-05 主人截图反馈）。
+     * cn: 说明压成一行（2026-12-07 主人截图：底部按钮压到全局按钮行）。
+     * 整词/大小写等细节下方复选框已有对应项，这里只留匹配顺序与正则
+     * 语法两条要点，折行后正好一行。
      */
-    ctrl_text(s, "每行一条，自上而下匹配，先命中优先；关键词整词匹配；"
-              "正则按 PCRE2 语法，默认不分大小写",
+    ctrl_text(s, "每行一条，先命中优先；正则用 PCRE2 语法",
               HELPCTX(no_help));
 
     s = ctrl_getset(b, "窗口/高亮", "rules", "高亮规则");
     struct hl_data *hd = (struct hl_data *)ctrl_alloc(b, sizeof(*hd));
+
+    /*
+     * cn: 「上移 / 下移」放到规则列表右侧竖排（2026-12-07）。原来它们
+     * 和「恢复默认」占满一整行，把整页顶到全局按钮行上。列表占 82%
+     * 宽，右侧 18% 放两个按钮，纵向落在列表高度之内，不再单独占行。
+     */
+    ctrl_columns(s, 2, 82, 18);
     hd->listbox = ctrl_listbox(s, "规则(L)：", 'l',
                                HELPCTX(no_help), hl_handler, P(hd));
     hd->listbox->listbox.height = 4;
@@ -6029,6 +6040,13 @@ void setup_config_box(struct controlbox *b, bool midsession,
     hd->listbox->listbox.percentages[1] = 22;
     hd->listbox->listbox.percentages[2] = 33;
     hd->listbox->listbox.hscroll = false;
+    hd->upbutton = ctrl_pushbutton(s, "上移", NO_SHORTCUT,
+                                   HELPCTX(no_help), hl_handler, P(hd));
+    hd->upbutton->column = 1;
+    hd->downbutton = ctrl_pushbutton(s, "下移", NO_SHORTCUT,
+                                     HELPCTX(no_help), hl_handler, P(hd));
+    hd->downbutton->column = 1;
+    ctrl_columns(s, 1, 100);
 
     /*
      * 两个输入框各占整行，标签与输入框同行（标签占 55% 的宽度，
@@ -6056,6 +6074,13 @@ void setup_config_box(struct controlbox *b, bool midsession,
             hd->flags[i]->column = i % 3;
         }
     }
+    /*
+     * cn: 四个动作按钮并成一行（添加 / 修改 / 删除 / 恢复默认）。
+     * 「上移 / 下移」已经在列表右侧，这里不再需要第二行按钮 —— 正是
+     * 那一行把整页顶到全局按钮行上的。最后一列放宽，容下「恢复默认(T)」。
+     */
+    ctrl_columns(s, 1, 100);
+    ctrl_columns(s, 4, 20, 20, 20, 40);
     hd->addbutton = ctrl_pushbutton(s, "添加(A)", 'a',
                                     HELPCTX(no_help), hl_handler, P(hd));
     hd->addbutton->column = 0;
@@ -6065,15 +6090,9 @@ void setup_config_box(struct controlbox *b, bool midsession,
     hd->rembutton = ctrl_pushbutton(s, "删除(R)", 'r',
                                     HELPCTX(no_help), hl_handler, P(hd));
     hd->rembutton->column = 2;
-    hd->upbutton = ctrl_pushbutton(s, "上移", NO_SHORTCUT,
-                                   HELPCTX(no_help), hl_handler, P(hd));
-    hd->upbutton->column = 0;
-    hd->downbutton = ctrl_pushbutton(s, "下移", NO_SHORTCUT,
-                                     HELPCTX(no_help), hl_handler, P(hd));
-    hd->downbutton->column = 1;
     hd->defbutton = ctrl_pushbutton(s, "恢复默认(T)", 't',
                                     HELPCTX(no_help), hl_handler, P(hd));
-    hd->defbutton->column = 2;
+    hd->defbutton->column = 3;
     ctrl_columns(s, 1, 100);
 
     /*
