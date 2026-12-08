@@ -136,10 +136,38 @@ static LRESULT CALLBACK radio_button_subclass(
         FillRect(hdc, &r, GetSysColorBrush(COLOR_BTNFACE));
 
         /*
+         * cn: 先把文字量出来，再决定圆圈画在哪。
+         *
+         * 置了 ref_data 的组（会话页「连接类型」）要把「圆圈 + 间距 +
+         * 文字」当作一个整体在列内居中：三列中心正好落在 1/6、1/2、
+         * 5/6，整行铺开。默认组仍然左对齐，跟原来的版式一致。
+         */
+        oldfont = SelectObject(hdc, (HGDIOBJ)(ULONG_PTR)
+                               SendMessage(hwnd, WM_GETFONT, 0, 0));
+        GetTextMetrics(hdc, &tm);
+        texty = r.top + (r.bottom - r.top - tm.tmHeight) / 2;
+        tr = r;
+        tr.top = texty;
+        tr.bottom = texty + tm.tmHeight;
+
+        /*
          * The indicator, at the left edge and vertically centred in
-         * the control.
+         * the control (or centred along with the label, see above).
          */
         rr.left = r.left + 1;
+        if (ref_data) {
+            RECT calc = tr;
+            int textw, unitw, startx;
+
+            calc.right = 10000;
+            DrawTextW(hdc, text, -1, &calc, DT_CALCRECT | DT_SINGLELINE);
+            textw = calc.right - calc.left;
+            unitw = d + 4 + textw;
+            startx = r.left + (r.right - r.left - unitw) / 2;
+            if (startx < r.left + 1)
+                startx = r.left + 1;
+            rr.left = startx;
+        }
         rr.top = r.top + (r.bottom - r.top - d) / 2;
         rr.right = rr.left + d;
         rr.bottom = rr.top + d;
@@ -166,19 +194,13 @@ static LRESULT CALLBACK radio_button_subclass(
         DeleteObject(pen);
 
         /*
-         * The label. The control is only a few pixels taller than
-         * the font's line height, so DT_VCENTER would push the text
-         * off the bottom; centre it on the glyph box instead.
+         * The label starts just right of the indicator. The control is
+         * only a few pixels taller than the font's line height, so
+         * DT_VCENTER would push the text off the bottom; it is centred
+         * on the glyph box instead (measured above).
          * DrawText is used so the '&' shortcut marker is handled.
          */
-        oldfont = SelectObject(hdc, (HGDIOBJ)(ULONG_PTR)
-                               SendMessage(hwnd, WM_GETFONT, 0, 0));
-        GetTextMetrics(hdc, &tm);
-        texty = r.top + (r.bottom - r.top - tm.tmHeight) / 2;
-        tr = r;
         tr.left = rr.right + 4;
-        tr.top = texty;
-        tr.bottom = texty + tm.tmHeight;
         SetTextColor(hdc, textcol);
         DrawTextW(hdc, text, -1, &tr, DT_LEFT | DT_SINGLELINE);
         SelectObject(hdc, oldfont);
@@ -357,7 +379,8 @@ void combobox(struct ctlpos *cp, const char *text, int staticid, int listid)
 struct radio { const char *text; int id; };
 
 static void radioline_common(struct ctlpos *cp, const char *text, int id,
-                             int nacross, struct radio *buttons, int nbuttons)
+                             int nacross, struct radio *buttons, int nbuttons,
+                             bool cn_center)
 {
     RECT r;
     int group;
@@ -405,7 +428,12 @@ static void radioline_common(struct ctlpos *cp, const char *text, int id,
             HWND btn = doctl(cp, r, "BUTTON",
                              BS_NOTIFY | BS_AUTORADIOBUTTON | WS_CHILD |
                              WS_VISIBLE | WS_TABSTOP | group, 0, btext, bid);
-            SetWindowSubclass(btn, radio_button_subclass, 1, 0);
+            /*
+             * ref_data 只传「是否居中」，绘制端据此决定圆圈与文字的
+             * 起始位置；其余行为一律不变。
+             */
+            SetWindowSubclass(btn, radio_button_subclass, 1,
+                              cn_center ? 1 : 0);
         }
         group = 0;
         i++;
@@ -450,7 +478,7 @@ void radioline(struct ctlpos *cp, const char *text, int id, int nacross, ...)
         buttons[i].id = va_arg(ap, int);
     }
     va_end(ap);
-    radioline_common(cp, text, id, nacross, buttons, nbuttons);
+    radioline_common(cp, text, id, nacross, buttons, nbuttons, false);
     sfree(buttons);
 }
 
@@ -481,7 +509,7 @@ void bareradioline(struct ctlpos *cp, int nacross, ...)
         buttons[i].id = va_arg(ap, int);
     }
     va_end(ap);
-    radioline_common(cp, NULL, 0, nacross, buttons, nbuttons);
+    radioline_common(cp, NULL, 0, nacross, buttons, nbuttons, false);
     sfree(buttons);
 }
 
@@ -512,7 +540,7 @@ void radiobig(struct ctlpos *cp, const char *text, int id, ...)
         buttons[i].id = va_arg(ap, int);
     }
     va_end(ap);
-    radioline_common(cp, text, id, 1, buttons, nbuttons);
+    radioline_common(cp, text, id, 1, buttons, nbuttons, false);
     sfree(buttons);
 }
 
@@ -2085,7 +2113,8 @@ void winctrl_layout(struct dlgparam *dp, struct winctrls *wc,
 
             radioline_common(&pos, escaped, base_id,
                              ctrl->radio.ncolumns,
-                             buttons, ctrl->radio.nbuttons);
+                             buttons, ctrl->radio.nbuttons,
+                             ctrl->radio.cn_center);
 
             for (i = 0; i < ctrl->radio.nbuttons; i++) {
                 sfree((char *)buttons[i].text);

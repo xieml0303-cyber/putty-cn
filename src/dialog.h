@@ -276,6 +276,15 @@ struct dlgcontrol {
              * intorptr, giving helpful data for each button.
              */
             intorptr *buttondata; /* `nbuttons' entries; may be NULL */
+            /*
+             * cn: 把「圆圈 + 间距 + 文字」作为整体，在各自列内居中。
+             *
+             * 默认仍按列左对齐。会话页「连接类型」这一行很长而三个
+             * 标签都很短，左对齐会让最后一列右侧空出一大截，三个选项
+             * 看起来全挤在左边；置真后三列的中心就落在 1/6、1/2、5/6，
+             * 视觉上均匀铺满整行。
+             */
+            bool cn_center;
         } radio;
         struct { /* for CTRL_CHECKBOX */
             char shortcut;

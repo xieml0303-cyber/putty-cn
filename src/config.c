@@ -5789,6 +5789,15 @@ void setup_config_box(struct controlbox *b, bool midsession,
         c = ctrl_radiobuttons(s, NULL, NO_SHORTCUT, 3,
                               HELPCTX(session_hostname),
                               config_protocols_handler, P(hp));
+        /*
+         * cn: 三个选项在整行内均分居中。
+         *
+         * 这一行跨满面板，而 SSH / 串口 / Telnet 三个标签都很短；
+         * 按列左对齐会让最后一列右侧空出一大截。置 cn_center 后每列
+         * 的「圆圈 + 标签」整体居中，三个选项分别落在 1/6、1/2、5/6，
+         * 视觉上均匀铺开。
+         */
+        c->radio.cn_center = true;
         hp->protradio = c;
         ssd->protradio = c;   /* cn: 历史条目回填协议后刷新用 */
         c->radio.buttons = sresize(c->radio.buttons, PROTOCOL_LIMIT, char *);

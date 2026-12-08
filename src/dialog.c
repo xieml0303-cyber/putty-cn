@@ -294,6 +294,7 @@ dlgcontrol *ctrl_radiobuttons_fn(struct controlset *s, const char *label,
     c->label = label ? dupstr(label) : NULL;
     c->radio.shortcut = shortcut;
     c->radio.ncolumns = ncolumns;
+    c->radio.cn_center = false;
     /*
      * Initial pass along variable argument list to count the
      * buttons.
