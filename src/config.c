@@ -5846,6 +5846,12 @@ void setup_config_box(struct controlbox *b, bool midsession,
                           HELPCTX(session_hostname),
                           config_host_handler, I(0), I(0));
         c->column = 0;
+        /*
+         * cn: 主机名只收 ASCII。中文/全角标点在这套消息循环下会显示
+         * 成 GBK 字节乱码（见 ascii_edit_subclass 的说明），而主机名
+         * 本来也不会用中文。
+         */
+        c->editbox.cn_ascii_only = true;
         hp->host = c;
         ssd->hostbox = c;
         c = ctrl_combobox(s, PORT_BOX_TITLE, 'p', 100,
@@ -5907,6 +5913,8 @@ void setup_config_box(struct controlbox *b, bool midsession,
                          HELPCTX(session_hostname),
                          config_user_handler, I(0), I(0));
         c->column = 0;
+        /* cn: 用户名同样只收 ASCII，理由与主机名框一致。 */
+        c->editbox.cn_ascii_only = true;
         ssd->userbox = c;
         c = ctrl_editbox(s, NULL, 'w', 100,
                          HELPCTX(session_hostname),

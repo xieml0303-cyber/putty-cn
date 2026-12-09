@@ -224,6 +224,16 @@ struct dlgcontrol {
              */
             bool cn_digit_only;
             int cn_max_digits;
+            /*
+             * cn: 只接受 ASCII 可打印字符（中文、全角标点等一律挡掉）。
+             *
+             * 主机名 / 用户名这类字段不该出现中文。而且配置框的消息循环
+             * 目前是 ANSI 版 GetMessage/DispatchMessage，非 ASCII 输入会
+             * 被按本地代码页拆成多个字节、逐字节落进 Unicode 编辑框，
+             * 显示成乱码。与其去修整条消息链，不如在输入入口就把非
+             * ASCII 字符挡掉 —— 和端口框「只收数字」是同一套做法。
+             */
+            bool cn_ascii_only;
         } editbox;
         struct { /* for CTRL_RADIO */
             /*

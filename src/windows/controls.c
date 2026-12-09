@@ -93,6 +93,11 @@ void ctlposinit(struct ctlpos *cp, HWND hwnd,
     cp->width -= leftborder + rightborder;
 }
 
+/* cn: 只收 ASCII 的编辑框子类，定义在后文，控件创建处先引用到。 */
+static LRESULT CALLBACK ascii_edit_subclass(
+    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclass_id, DWORD_PTR ref_data);
+
 /*
  * Subclass for a radio button. The control keeps its ordinary
  * BS_AUTORADIOBUTTON behaviour, so the dialog manager still handles
@@ -2085,6 +2090,19 @@ void winctrl_layout(struct dlgparam *dp, struct winctrls *wc,
                                      (LPARAM)cn_wbuf);
                 }
             }
+            /*
+             * cn: 只收 ASCII 的输入框（主机名 / 用户名）。
+             *
+             * 在控件建好后挂过滤子类；combobox 的编辑区是内部 EDIT，
+             * 要把子类挂到它身上才有用。
+             */
+            if (ctrl->editbox.cn_ascii_only) {
+                HWND cn_target = GetDlgItem(pos.hwnd, base_id + 1);
+                if (ctrl->editbox.has_list && cn_target)
+                    cn_target = FindWindowEx(cn_target, NULL, "EDIT", NULL);
+                if (cn_target)
+                    SetWindowSubclass(cn_target, ascii_edit_subclass, 3, 0);
+            }
             sfree(escaped);
             break;
           case CTRL_RADIO: {
@@ -3522,6 +3540,66 @@ void dlg_editbox_set_readonly(dlgcontrol *ctrl, dlgparam *dp, bool readonly)
         if (readonly && c->ctrl->editbox.has_list)
             SetWindowSubclass(target, readonly_combo_edit_subclass, 1, 0);
     }
+}
+
+/*
+ * cn: 只接受 ASCII 的输入框子类（主机名 / 用户名）。
+ *
+ * 为什么不修消息循环而是挡输入：配置框走的是 ShinyDialogBox 的
+ * GetMessage/DispatchMessage（无后缀、文件未定义 UNICODE，即 A 版），
+ * 非 ASCII 字符会被按本地代码页拆成多个字节、逐字节送成 WM_CHAR，
+ * Unicode 编辑框再逐字节当字符插入，显示成「ÓÐ」「£¬」这类乱码。
+ * 主机名和用户名本来也不该出现中文，直接在入口挡掉最省事，也和
+ * 端口框「只收数字」是同一套做法。
+ *
+ * 控制字符（退格、删除、Tab、回车等 < 0x20）照常放行，否则连退格
+ * 都用不了；0x80 及以上（中文、全角标点）一律吞掉。
+ */
+static LRESULT CALLBACK ascii_edit_subclass(
+    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclass_id, DWORD_PTR ref_data)
+{
+    if (msg == WM_CHAR || msg == WM_IME_CHAR) {
+        if (wParam >= 0x80)
+            return 0;
+    }
+
+    if (msg == WM_PASTE) {
+        /*
+         * 剪贴板里可能带着中文。读出来过滤，只把 ASCII 部分插进去；
+         * 拿不到文本就吞掉这一下，别让默认处理把非 ASCII 糊进来。
+         * 换行这类控制字符在单行框里没有意义，一并剔掉。
+         */
+        wchar_t *text = NULL;
+        HGLOBAL clipdata = NULL;
+
+        if (OpenClipboard(hwnd)) {
+            clipdata = GetClipboardData(CF_UNICODETEXT);
+            if (clipdata) {
+                wchar_t *p = GlobalLock(clipdata);
+                if (p) {
+                    text = snewn(wcslen(p) + 1, wchar_t);
+                    wcscpy(text, p);
+                    GlobalUnlock(clipdata);
+                }
+            }
+            CloseClipboard();
+        }
+        if (text) {
+            size_t i, j = 0;
+            for (i = 0; text[i]; i++)
+                if ((unsigned)text[i] < 0x80 &&
+                    text[i] != '\r' && text[i] != '\n')
+                    text[j++] = text[i];
+            text[j] = 0;
+            if (j > 0)
+                SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)text);
+            sfree(text);
+        }
+        return 0;
+    }
+
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 /*
