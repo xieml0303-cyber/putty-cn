@@ -10,7 +10,7 @@ set(CMAKE_C_STANDARD 99)
 # cn: 文件传输窗口的界面自检入口（-sftp-win / -sftp-open-fail /
 # -confirm-*-selftest）默认编入发布版，方便随时回归；裁剪发行包时用
 # -DCN_SFTP_SELFTEST=OFF 去掉 sftpwin.c 末尾那一整段自检代码。
-option(CN_SFTP_SELFTEST "Include SFTP window self-test entry points" ON)
+option(CN_SFTP_SELFTEST "Include SFTP window self-test entry points" OFF)
 
 include(cmake/setup.cmake)
 
@@ -172,6 +172,9 @@ add_executable(test_unicode_norm
   utils/unicode-norm.c)
 target_compile_definitions(test_unicode_norm PRIVATE TEST)
 target_link_libraries(test_unicode_norm utils ${platform_libraries})
+
+add_test(NAME test_unicode_norm COMMAND test_unicode_norm
+  ${CMAKE_CURRENT_SOURCE_DIR}/test/unicode-norm-smoke.txt)
 
 add_executable(test_tree234
   utils/tree234.c)

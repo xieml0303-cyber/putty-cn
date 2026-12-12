@@ -9477,7 +9477,7 @@ void sftp_window_detached(Conf *conf)
  * 去掉本文件末尾这一整段（辅助函数到文件结束都是自检专用）。
  */
 #ifndef CN_SFTP_SELFTEST
-#define CN_SFTP_SELFTEST 1
+#define CN_SFTP_SELFTEST 0
 #endif
 
 #if CN_SFTP_SELFTEST

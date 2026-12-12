@@ -1,4 +1,4 @@
-# PuTTY 中文版 cn9.0.107（Windows 64 位）
+# PuTTY 中文版（Windows 64 位）
 
 基于 [larryli/PuTTY](https://github.com/larryli/PuTTY)（原 Google Code `puttycn` 项目）的中文翻译源码，使用 MSYS2 + MinGW-w64 + CMake 在本地编译生成 `putty.exe`。
 
@@ -30,7 +30,7 @@
 | `storage.h`、`dialog.h`、`windows/platform.h` | 新增串口枚举、信息弹窗、只读编辑框等接口声明 |
 | `unix/storage.c`、`unix/dialog.c` | 对应接口的非 Windows 实现 |
 | `conf.h`、`be_list.c` | 默认连接方式 SSH（主机名留空、端口 22），「保存」不携带连接目标；串口初始默认 9600、8 数据位、1 停止位、无校验、无流控，可在会话页「串口配置」里修改并持久保存；串口线默认留空，由界面按本机端口自动匹配 |
-| `version.h` | 版本号体系为 `cn9.0.NNN`（当前 `cn9.0.107`，`TEXTVER`、`SSHVER`、`BINARY_VERSION` 同步）；配置窗口标题显示版本号 |
+| `version.h` | 版本号体系为 `cn9.0.NNN`（当前版本以本文件为准，`TEXTVER`、`SSHVER`、`BINARY_VERSION` 同步）；配置窗口标题显示版本号 |
 | `windows/sftpwin.c` | 文件传输窗口整体改造：远端面板移至左侧、列头居中与内容右对齐（header 子类自绘）、列宽按内容实测、文件操作迁入右键菜单、传输按钮随选中启用、目录递归传输、拖放上传、同名覆盖三按钮提示、危险按钮悬停高光 |
 | `windows/cn-toast.c`、`windows/cn-toast.h` | 抽取的公共 Toast 轻提示模块（分层窗口 + 自绘圆角 + 滑入/停留/淡出），供会话窗口与文件传输窗口共用 |
 | `windows/window.c`、`windows/win-gui-seat.h` | 「会话」菜单新增「重启会话」（离线可点，用于重连）；新增顶级「日志」菜单，含「开始记录日志」「停止记录日志」，操作后弹 Toast 反馈 |
@@ -53,7 +53,7 @@
 | `windows/jump-list.c`、`windows/putty.c`、`cmdline.c` | 任务栏「最近会话」条目按「主机:端口」显示，串口会话显示「串口」；新增 `-cnrecent` 启动参数，从最近连接历史取回协议 / 用户名 / 密码直接连接（密码经 DPAPI 存储，不出现在命令行与跳板缓存）；用户删除的跳板条目不再复活 |
 | `windows/serial.c` | 串口直连自动匹配本机端口：保存的端口不存在时优先选择物理口；显式 `\\.\` 设备路径与仍存在的蓝牙口保持原样 |
 | `windows/window.c`、`windows/win-gui-seat.h`、`ssh/common.c`、`ssh/transport2.c` | 断线后终端整体变暗并在终端输出一行红字提示；SSH 断开信息精简为「说明 + 服务器原话」，去掉原因码与末尾换行 |
-| `windows/cn-autotest.c`、`windows/cn-autotest.h`、`src/test/cn_config_smoke.txt` | 新增 `-cn-autotest <脚本>` 配置框脚本化 smoke 测试（set / click / expect / save / select / log），结果写 `<脚本>.result.txt` 并以退出码表示通过与否；兼容 CRLF 脚本 |
+| `windows/cn-autotest.c`、`windows/cn-autotest.h`、`src/test/cn_config_smoke.txt` | 新增 `-cn-autotest <脚本>` 配置框脚本化 smoke 测试（set / click / expect / save / select / log），结果写 `<脚本>.result.txt` 并以退出码表示通过与否；兼容 CRLF 脚本。仅在 `CN_SFTP_SELFTEST=ON` 的自测构建中提供 |
 | `src/CMakeLists.txt` | Release 构建启用 `-ffunction-sections -fdata-sections` 与 `--gc-sections -s`，`putty.exe` 体积约 2.7 MB |
 
 ## 下载与运行（免安装）
@@ -64,7 +64,7 @@
 
 > 每次构建都会嵌入新的构建时间戳，哈希必然变化，故不在 README 中固定；请以对应 Release 页面公布的 SHA256 为准。
 
-下表为 cn9.0.107 发布产物的基准值（即 Releases 中 cn9.0.107 的 `putty.exe`），可用于核对下载的文件：
+下表为历史发布版本的基准值，仅供旧版本核对；最新版本请对照 Release 页面。
 
 | 文件 | 用途 | 大小（字节） | SHA256 |
 |------|------|-------------|--------|
@@ -73,7 +73,7 @@
 - 仅依赖系统 DLL（ADVAPI32、COMCTL32、GDI32、IMM32、KERNEL32、SHELL32、USER32、comdlg32、msvcrt、ole32），无需 MinGW 运行库。
 - `putty.exe` 启动后窗口标题为「PuTTY 配置」（英文版为 "PuTTY Configuration"）。
 - **哈希表的正确用法**：PE 头嵌入链接时间戳，同一份源码两次构建的产物哈希必然不同（实测已验证），因此哈希只用于**校验下载完整性**，不能用于判断「是不是最新版」；判断版本请用 exe 文件属性里的版本信息。
-- **二进制不入库**：`dist/` 已加入 `.gitignore`。入库等于每次重建都多存一份无法复用的对象，故仓库只保留源码与上表基准值，发布产物统一走 Releases。
+- **二进制不入库**：`dist/` 已加入 `.gitignore`。入库等于每次重建都多存一份无法复用的对象，故仓库只保留源码与历史基准值，发布产物统一走 Releases。
 
 ## 串口配置
 
@@ -167,8 +167,9 @@ PuTTY 不会自动保存设置。改完参数后需要点窗口右下角的「�
 
 本仓库自带 GitHub Actions CI（`.github/workflows/ci.yml`），在 `windows-latest` 上用 MSYS2 + MinGW-w64 编译并运行 `ctest`。当前状态：
 
-- `ctest` **11/11 全部通过**（含 `test_cn_highlight` 语法高亮匹配器与 `test_cn_moba_palette` 配色读取）；
-- 文件传输窗口自检 207 项全通过、0 失败。
+- `ctest` 覆盖协议、配置、终端、语法高亮、MobaXterm 配色与 Unicode 归一化等纯逻辑测试；
+- CI 分别构建 `CN_SFTP_SELFTEST=OFF` 发布配置和 `ON` 自测配置，并在自测配置中运行配置框、文件传输窗口与确认弹窗自检；
+- 发布配置的 `putty.exe` 与 SHA256 文件作为 CI 构建产物上传，版本资源会与 `version.h` 核对。
 
 此前 `test_cert_expr` 与 `test_terminal` 长期红灯，原因分别是「断言写死了英文报错、而本分支已汉化」与「用例假设远端可改标题、而本分支默认禁用」。两处均已修正，改动只涉及测试代码，不影响 `putty.exe` 行为。
 
@@ -186,10 +187,19 @@ PuTTY 不会自动保存设置。改完参数后需要点窗口右下角的「�
 
 ```bash
 # MSYS2（MinGW-w64 环境）中
-pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-make perl
+pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pcre2 perl
 cd src
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -B build
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -B build -DCN_SFTP_SELFTEST=OFF
 cmake --build build --target putty -j
+```
+
+默认发布配置不编入本项目的自测入口。需要运行配置框、SFTP 窗口和确认弹窗自检时，使用独立的自测构建目录：
+
+```bash
+cd src
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -B build-selftest -DCN_SFTP_SELFTEST=ON
+cmake --build build-selftest -j
+ctest --test-dir build-selftest --output-on-failure
 ```
 
 产物为 `src/build/` 下的同名 exe。发布时复制到 `dist/` 便于本地取用，但 `dist/*.exe`
@@ -199,13 +209,13 @@ cmake --build build --target putty -j
 ## 复现测试
 
 ```bash
-cd tests
+cd workspace/tests
 npm install
 node server-main.js          # 终端 A：启动测试服务器
 powershell -File test-putty.ps1   # 终端 B：运行四项测试
 ```
 
-测试脚本仅用于本机回环验证，不会连接外部主机。脚本以 `$PSScriptRoot` 定位自身目录，可随仓库移动。
+测试脚本仅用于本机回环验证，不会连接外部主机。脚本以 `$PSScriptRoot` 定位自身目录，默认测试 `../../dist/putty.exe`，也可用 `-PuttyPath` 指定其他程序；测试账号可通过 `CN_TEST_USER` 与 `CN_TEST_PASS` 环境变量覆盖。
 
 ## 文档索引
 

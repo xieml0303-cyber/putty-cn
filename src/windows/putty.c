@@ -2,9 +2,9 @@
 #include "storage.h"
 #include "cn-autotest.h"
 
-/* cn: 文件传输窗口界面自检默认编入；-DCN_SFTP_SELFTEST=0 时裁掉。 */
+/* cn: 自测入口只在 CN_SFTP_SELFTEST=ON 的构建中编入；发布构建一律拒绝。 */
 #ifndef CN_SFTP_SELFTEST
-#define CN_SFTP_SELFTEST 1
+#define CN_SFTP_SELFTEST 0
 #endif
 
 extern bool sesslist_demo_mode;
@@ -12,6 +12,8 @@ extern Filename *dialog_box_demo_screenshot_filename;
 static strbuf *demo_terminal_data = NULL;
 static Filename *terminal_demo_screenshot_filename;
 
+#if CN_SFTP_SELFTEST
+/* cn: 以下命令行自测入口只在自测构建中提供；发布构建会按未知选项拒绝。 */
 /* cn: -sftp-list 自测用的远端路径 */
 static char *sftp_list_path = NULL;
 
@@ -43,6 +45,7 @@ static char *sftp_resume_src = NULL;
 static char *sftp_resume_dst = NULL;
 /* cn: -cn-autotest 配置框脚本化 smoke 测试的脚本路径 */
 static char *cn_autotest_script = NULL;
+#endif /* CN_SFTP_SELFTEST */
 /* cn: -cnrecent 任务栏「最近会话」快速连接目标（主机|端口）。 */
 static char *cn_recent_target = NULL;
 
@@ -91,7 +94,8 @@ static void cn_recent_apply(Conf *conf, const char *target)
     sfree(copy);
 }
 
-/* cn: 自测入口，实现在 sftpxfer.c / sftpwin.c */
+/* cn: 自测入口，实现在 sftpxfer.c / sftpwin.c（仅自测构建提供） */
+#if CN_SFTP_SELFTEST
 void sftp_selftest_list(Conf *conf, const char *path);
 void sftp_selftest_window(Conf *conf);
 void sftp_selftest_open_fail(Conf *conf);
@@ -111,6 +115,7 @@ void sftp_show_confirm_overwrite(void);
 void sftp_selftest_recurse_run(Conf *conf, const char *src, const char *dst);
 void sftp_selftest_resume_run(Conf *conf, const char *localpath,
                               const char *remotepath);
+#endif /* CN_SFTP_SELFTEST */
 void sftp_window_detached(Conf *conf);
 
 const unsigned cmdline_tooltype =
@@ -229,7 +234,9 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
                         put_data(demo_terminal_data, buf, retd);
                     fclose(fp);
                 }
-            } else if (!strcmp(p, "-sftp-list")) {
+            }
+#if CN_SFTP_SELFTEST
+            else if (!strcmp(p, "-sftp-list")) {
                 /*
                  * cn: 自测入口。用给定主机建一条独立 SFTP 连接，
                  * 列出目录后退出。仅用于验证传输通道，不进 GUI。
@@ -348,7 +355,9 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
                     cn_autotest_script =
                         dupstr(cmdline_arg_to_str(arglist->args[arglistpos++]));
                 }
-            } else if (!strcmp(p, "-cnrecent")) {
+            }
+#endif /* CN_SFTP_SELFTEST */
+            else if (!strcmp(p, "-cnrecent")) {
                 /*
                  * cn: 任务栏「最近会话」快速连接（2026-12-07）。
                  * 用法：putty -cnrecent <主机|端口>
@@ -389,6 +398,7 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
         conf_set_str(conf, CONF_host, "demo-server.example.com");
         do_config(conf);
         cleanup_exit(0);
+#if CN_SFTP_SELFTEST
     } else if (cn_autotest_script) {
         /*
          * cn: 配置框脚本化 smoke 测试。从默认设置起跑，脚本结果落盘，
@@ -404,7 +414,6 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
          */
         sftp_selftest_list(conf, sftp_list_path);
         cleanup_exit(0);
-#if CN_SFTP_SELFTEST
     } else if (sftp_win_selftest) {
         /* cn: 界面自检，检查完自己销毁窗口退出。 */
         sftp_selftest_window(conf);
@@ -425,7 +434,6 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
         /* cn: 「连接/文件传输」前改动确认自检。 */
         sftp_selftest_confirm_launch();
         cleanup_exit(0);
-#endif
     } else if (confirm_launch_show) {
         /* cn: 真把该弹窗显示出来，供人工看图/截图。 */
         sftp_show_confirm_launch();
@@ -454,6 +462,7 @@ void gui_term_process_cmdline(Conf *conf, char *cmdline)
         /* cn: 断点续传自检。 */
         sftp_selftest_resume_run(conf, sftp_resume_src, sftp_resume_dst);
         cleanup_exit(0);
+#endif /* CN_SFTP_SELFTEST */
     } else if (demo_terminal_data) {
         /* Ensure conf will cause an immediate session launch */
         load_open_settings(NULL, conf);

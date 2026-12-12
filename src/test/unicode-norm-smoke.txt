@@ -1,0 +1,7 @@
+# Minimal NFC/NFD smoke cases. Each line: c1; c2; c3; c4; c5
+# c1/c3/c5 are canonical-decomposed, c2/c4 are composed.
+00E1; 00E1; 0061 0301; 00E1; 0061 0301
+00E9; 00E9; 0065 0301; 00E9; 0065 0301
+00E5; 00E5; 0061 030A; 00E5; 0061 030A
+00C1; 00C1; 0041 0301; 00C1; 0041 0301
+4E2D; 4E2D; 4E2D; 4E2D; 4E2D

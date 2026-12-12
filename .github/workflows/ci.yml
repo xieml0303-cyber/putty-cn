@@ -1,4 +1,4 @@
-# Minimal CI: build putty and run the unit tests.
+# Build the release binary and a separate self-test binary.
 name: CI
 
 on: [push, pull_request]
@@ -18,21 +18,67 @@ jobs:
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-pcre2
-      - name: Configure
+      - name: Check version macro consistency
+        shell: pwsh
+        run: ./build.ps1 -VersionOnly
+      - name: Configure release build
         shell: msys2 {0}
         run: |
           cd src
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -B build
-      - name: Build
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCN_SFTP_SELFTEST=OFF -B build-release
+      - name: Build release binary
+        shell: msys2 {0}
+        run: cmake --build src/build-release --target putty
+      - name: Verify binary version and hash
+        shell: pwsh
+        run: |
+          $expected = ./build.ps1 -VersionOnly
+          $exe = 'src/build-release/putty.exe'
+          $actual = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($actual -ne $expected) {
+            throw "ProductVersion mismatch: expected $expected, got $actual"
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  putty.exe" | Set-Content -Encoding UTF8 SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: putty-cn-release
+          path: |
+            src/build-release/putty.exe
+            SHA256SUMS.txt
+
+  selftest:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pcre2
+      - name: Configure self-test build
         shell: msys2 {0}
         run: |
           cd src
-          cmake --build build
-        # no --target: build everything, including the test_* binaries
-        # that ctest needs (a narrow target list left ctest with
-        # "Not Run" for all nine tests).
-      - name: Test
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCN_SFTP_SELFTEST=ON -B build-selftest
+      - name: Build self-test binary and unit tests
         shell: msys2 {0}
+        run: cmake --build src/build-selftest
+        # Build everything: the test_* binaries are needed by ctest.
+      - name: Run unit tests
+        shell: msys2 {0}
+        run: ctest --test-dir src/build-selftest --output-on-failure
+      - name: Run config smoke test
+        shell: pwsh
         run: |
-          cd src/build
-          ctest --output-on-failure
+          $script = (Resolve-Path 'src/test/cn_config_smoke.txt').Path
+          $exe = (Resolve-Path 'src/build-selftest/putty.exe').Path
+          & $exe -cn-autotest $script
+          if ($LASTEXITCODE -ne 0) { throw "config smoke failed with exit code $LASTEXITCODE" }

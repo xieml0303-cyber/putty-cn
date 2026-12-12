@@ -14,24 +14,47 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$Ninja = "C:\msys64\mingw64\bin\ninja.exe"
 
-if (-not (Test-Path $Ninja)) {
-    throw "ninja.exe not found at $Ninja. Install MSYS2 (mingw-w64-x86_64-ninja)."
-}
-
-# cn: 版本号从 src\version.h 的 TEXTVER 读，不再依赖 plink.exe -V
-# （plink 已从构建中移除；且 putty.exe 是 GUI 程序，-V 不会打印到控制台）。
+# cn: 版本号从 src\version.h 读取，并校验三处表示一致。
 function Get-TextVer {
     $vh = Join-Path $PSScriptRoot "src\version.h"
-    $m = Select-String -Path $vh -Pattern '#define\s+TEXTVER\s+"([^"]*)"'
-    if ($m) { return $m.Matches[0].Groups[1].Value }
-    return "(version.h 中未找到 TEXTVER)"
+    $textMatch = Select-String -Path $vh -Pattern '#define\s+TEXTVER\s+"([^"]+)"'
+    $sshMatch = Select-String -Path $vh -Pattern '#define\s+SSHVER\s+"([^"]+)"'
+    $binaryMatch = Select-String -Path $vh -Pattern '#define\s+BINARY_VERSION\s+([0-9, ]+)'
+    if (-not ($textMatch -and $sshMatch -and $binaryMatch)) {
+        throw "version.h 必须同时定义 TEXTVER、SSHVER 和 BINARY_VERSION"
+    }
+
+    $text = $textMatch.Matches[0].Groups[1].Value
+    if ($text -notmatch '^cn\d+\.\d+\.\d+$') {
+        throw "TEXTVER 格式应为 cnX.Y.NNN，实际为 $text"
+    }
+
+    $ssh = $sshMatch.Matches[0].Groups[1].Value
+    $expectedSsh = "-CN" + $text.Substring(2)
+    if ($ssh -ne $expectedSsh) {
+        throw "SSHVER 应为 $expectedSsh，实际为 $ssh"
+    }
+
+    $parts = $text.Substring(2).Split('.')
+    $expectedBinary = "$($parts[0]),$($parts[1]),$([int]$parts[2]),0"
+    $binary = ($binaryMatch.Matches[0].Groups[1].Value -replace '\s', '')
+    if ($binary -ne $expectedBinary) {
+        throw "BINARY_VERSION 应为 $expectedBinary，实际为 $binary"
+    }
+
+    return $text
 }
 
+$TextVer = Get-TextVer
 if ($VersionOnly) {
-    Write-Host (Get-TextVer)
+    Write-Output $TextVer
     exit 0
+}
+
+$Ninja = "C:\msys64\mingw64\bin\ninja.exe"
+if (-not (Test-Path $Ninja)) {
+    throw "ninja.exe not found at $Ninja. Install MSYS2 (mingw-w64-x86_64-ninja)."
 }
 
 $cache = Join-Path $BuildDir "CMakeCache.txt"
@@ -73,4 +96,4 @@ if ($Targets -contains "putty") {
 Write-Host ""
 Write-Host "Build OK: $($Targets -join ', ')"
 
-Write-Host (Get-TextVer)
+Write-Host $TextVer
