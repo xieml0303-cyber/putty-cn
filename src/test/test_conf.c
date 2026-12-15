@@ -1240,7 +1240,7 @@ static void cl_serline(Conf *c)
 { conf_set_str(c, CONF_serline, "COM4"); }
 
 /*
- * cn: 本地 F 键改动清单（2026-11-26）。F3 默认「开始记录日志」改成
+ * cn: 本地 F 键改动清单（2026-11-26）。F3 默认「开始打印日志」改成
  * 「重启会话」，清单必须按中文名逐条列出，不许露底层数字或注册表键名。
  */
 static void cl_fkey_f3(Conf *c)
@@ -1265,7 +1265,7 @@ void test_changelist(void)
                      "【数字小键盘初始状态】 常规 → NetHack\r\n");
     /* cn: 本地 F 键绑定（2026-11-26）：显示中文动作名，不露数字。 */
     check_changelist("fkey_f3", cl_fkey_f3,
-                     "【F3 本地快捷键】 开始记录日志 → 重启会话\r\n");
+                     "【F3 本地快捷键】 开始打印日志 → 重启会话\r\n");
     /* Remaining bool radios and the shared enums spelled per control. */
     check_changelist("localecho", cl_localecho,
                      "【本地回应】 自动 → 强制开\r\n");

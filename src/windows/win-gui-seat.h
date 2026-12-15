@@ -110,7 +110,7 @@ struct WinGuiSeat {
     HMENU menubar;
     HMENU menu_session;
     HMENU menu_func;
-    /* cn: 「会话日志」子菜单（开始/停止记录日志） */
+    /* cn: 「会话日志」子菜单（开始/停止打印日志） */
     HMENU menu_log;
 
     Conf *conf;
@@ -162,8 +162,8 @@ struct WinGuiSeat {
      */
     bool title_switched_online;
     /*
-     * cn: 会话窗口的轻提示条。菜单里的「重启会话 / 开始记录日志 /
-     * 停止记录日志」执行后弹一条即时确认，与文件传输窗口共用
+     * cn: 会话窗口的轻提示条。菜单里的「重启会话 / 开始打印日志 /
+     * 停止打印日志」执行后弹一条即时确认，与文件传输窗口共用
      * cn-toast.c 那套实现。
      */
     CnToast toast;

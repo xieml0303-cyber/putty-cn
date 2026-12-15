@@ -2067,14 +2067,14 @@ char *cn_persist_default_settings(Conf *conf);
  */
 bool cn_take_xfer_request(void);
 /*
- * cn: 会话页的「记录日志」按钮。一次性开关：返回要记录的日志类型
+ * cn: 会话页的「打印日志」按钮。一次性开关：返回要记录的日志类型
  * （LGTYP_ASCII 等，0 表示没点过），并通过 path_out 交回自动生成的
  * 日志文件完整路径（调用方负责 sfree；不需要路径时传 NULL）。
  * 调用一次即清除意图，保证只影响本次连接、不写注册表。
  */
 int cn_take_log_request(char **path_out);
 /*
- * cn: 丢掉尚未消费的「记录日志」意图。do_config 入口调用，让每次进
+ * cn: 丢掉尚未消费的「打印日志」意图。do_config 入口调用，让每次进
  * 配置框都是全新一轮开关状态。
  */
 void cn_reset_log_request(void);
@@ -2084,14 +2084,14 @@ void cn_reset_log_request(void);
  */
 void cn_reset_save_session_request(void);
 /*
- * cn: 把「记录日志」意图写进窗口自己那份 Conf（在 log_init 之前调用）。
+ * cn: 把「打印日志」意图写进窗口自己那份 Conf（在 log_init 之前调用）。
  * 不动用户的持久化配置，因此只影响本次连接。
  */
 void cn_apply_log_request(Conf *conf);
 /*
  * cn: 生成「一次性日志」的完整路径：桌面\主机名_年月日_时分秒.log。
  *
- * 声明在 putty.h 是因为两个调用方在不同模块：配置框里的「记录日志」
+ * 声明在 putty.h 是因为两个调用方在不同模块：配置框里的「打印日志」
  * 按钮（config.c）要在点击时就把路径定下来；会话运行中从「会话日志」
  * 菜单开启时（windows/window.c）也要用同一套命名规则。返回串由调用方
  * 负责 sfree。

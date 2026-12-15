@@ -285,9 +285,9 @@ static void cn_sync_fkey_menu_labels(WinGuiSeat *wgs)
     }
     if (wgs->menu_log) {
         cn_set_menu_item_text(wgs->menu_log, IDM_LOGSTART,
-                              "开始记录日志(&S)", wgs->conf);
+                              "开始打印日志(&S)", wgs->conf);
         cn_set_menu_item_text(wgs->menu_log, IDM_LOGSTOP,
-                              "停止记录日志(&T)", wgs->conf);
+                              "停止打印日志(&T)", wgs->conf);
     }
     if (wgs->menu_func) {
         cn_set_menu_item_text(wgs->menu_func, IDM_SHOWLOG,
@@ -697,7 +697,7 @@ static void start_backend(WinGuiSeat *wgs)
 
     /*
      * cn: 连接建立后主菜单栏两项要切到在线态 —— 「重启会话」置灰
-     * （在线重启没意义），「开始记录日志」放开（有会话可记了）。
+     * （在线重启没意义），「开始打印日志」放开（有会话可记了）。
      * 重启路径也走这里，所以离线期间置灰的那两项会被重新算一遍。
      */
     cn_sync_session_menus(wgs);
@@ -792,7 +792,7 @@ static void cn_sync_log_menu(WinGuiSeat *wgs)
 /*
  * cn: 弹一条会话窗口轻提示。
  *
- * 菜单里的「重启会话 / 开始记录日志 / 停止记录日志」执行完，界面上的
+ * 菜单里的「重启会话 / 开始打印日志 / 停止打印日志」执行完，界面上的
  * 变化并不显眼 —— 菜单项只是置灰 / 放开，日志开始写盘更是看不见。
  * 给一句即时确认，用户才知道刚才那下真生效了。
  *
@@ -851,7 +851,7 @@ static void close_session(void *vctx)
 
     /*
      * cn: 主菜单栏那两项也要跟着切到离线态 —— 「重启会话」放开，
-     * 「开始记录日志」置灰（没连接可记）。
+     * 「开始打印日志」置灰（没连接可记）。
      *
      * 会话断了就把日志收尾：光 logfclose 不够，LogContext 里的 logtype
      * 仍是原值，菜单会以为还在记（「停止」亮着、「开始」灰着），而且
@@ -1403,15 +1403,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
          * cn: 「日志」顶级菜单（2026-11-09 主人要求，与「会话」平级）。
          *
          * 两个入口互补，按当前日志状态互斥置灰：
-         *   开始记录日志 —— 当前没在记才可点；
-         *   停止记录日志 —— 当前正在记才可点。
+         *   开始打印日志 —— 当前没在记才可点；
+         *   停止打印日志 —— 当前正在记才可点。
          * 状态判定看 LogContext 里的 logtype（>0 表示在记），不看
          * conf —— conf 里可能是用户配置的旧值，与运行态未必一致。
          */
         cn_append_menu(wgs->menu_log, MF_ENABLED, IDM_LOGSTART,
-                   "开始记录日志(&S)");
+                   "开始打印日志(&S)");
         cn_append_menu(wgs->menu_log, MF_ENABLED, IDM_LOGSTOP,
-                   "停止记录日志(&T)");
+                   "停止打印日志(&T)");
         cn_sync_log_menu(wgs);
         cn_sync_session_menus(wgs);
 
@@ -3727,7 +3727,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
             break;
           case IDM_LOGSTART:
             /*
-             * cn: 运行中开始记录日志（2026-11-09 主人要求）。
+             * cn: 运行中开始打印日志（2026-11-09 主人要求）。
              *
              * 做法是往窗口自己那份 Conf 里写 logtype/logfilename，再让
              * log_reconfig 把新值搬进 LogContext —— 这是运行时改日志的
@@ -3741,7 +3741,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
                 log_get_logtype(wgs->logctx) == 0) {
                 char *path = cn_log_path_for_runtime(wgs->conf);
                 Filename *fn = filename_from_str(path);
-                lp_eventlog(&wgs->logpolicy, "----- 开始记录会话日志 -----");
+                lp_eventlog(&wgs->logpolicy, "----- 开始打印会话日志 -----");
                 conf_set_int(wgs->conf, CONF_logtype, LGTYP_ASCII);
                 conf_set_int(wgs->conf, CONF_logxfovr, LGXF_APN);
                 conf_set_filename(wgs->conf, CONF_logfilename, fn);
@@ -3749,21 +3749,21 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
                 sfree(path);
                 log_reconfig(wgs->logctx, wgs->conf);
                 cn_sync_log_menu(wgs);
-                cn_toast_notify(wgs, "已开始记录会话日志");
+                cn_toast_notify(wgs, "已开始打印会话日志");
             }
             break;
           case IDM_LOGSTOP:
             /*
-             * cn: 运行中停止记录日志。把 conf 里的 logtype 归零再走
+             * cn: 运行中停止打印日志。把 conf 里的 logtype 归零再走
              * log_reconfig，它会先 logfclose 再按新值决定要不要重开；
              * 归零后就不会重开，文件句柄随之释放，内容落盘。
              */
             if (wgs->logctx && log_get_logtype(wgs->logctx) > 0) {
-                lp_eventlog(&wgs->logpolicy, "----- 停止记录会话日志 -----");
+                lp_eventlog(&wgs->logpolicy, "----- 停止打印会话日志 -----");
                 conf_set_int(wgs->conf, CONF_logtype, LGTYP_NONE);
                 log_reconfig(wgs->logctx, wgs->conf);
                 cn_sync_log_menu(wgs);
-                cn_toast_notify(wgs, "已停止记录会话日志");
+                cn_toast_notify(wgs, "已停止打印会话日志");
             }
             break;
           case IDM_RECONF: {

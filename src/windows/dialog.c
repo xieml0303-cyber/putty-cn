@@ -181,7 +181,7 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
     hdel = cn_find_button(hwnd, "cn_btn_delete", "删除");
     hinit = cn_find_button(hwnd, "cn_btn_reset", "清空↑");
     hinit2 = cn_find_button(hwnd, "cn_btn_init", "初始化");
-    hlog = cn_find_button(hwnd, "cn_btn_log", "记录日志");
+    hlog = cn_find_button(hwnd, "cn_btn_log", "打印日志");
     hlog2 = cn_find_button(hwnd, "cn_btn_savesession", "保存会话");
     hnew = cn_find_button(hwnd, "cn_btn_newfolder", "新目录");
     if (!hdel || !hinit)
@@ -290,7 +290,7 @@ static void cn_style_snapshot_buttons(HWND hwnd, dlgparam *dp)
             block_top = hnew ? new_top : del_top;
         }
         /*
-         * cn: 「记录日志」和「保存会话」两个复选框作为一个整体排布在
+         * cn: 「打印日志」和「保存会话」两个复选框作为一个整体排布在
          * 「清空↑ / 初始化」与底部「新目录 / 删除」之间的空档里。
          *
          * 关键：不要分别按空档算各自位置（那会把两框拆散，一个留在中段、
@@ -1868,7 +1868,7 @@ bool do_config(Conf *conf)
      * 时强制归位 —— 否则用户改过的值每次都被打回默认。
      */
     /*
-     * cn: 上一轮配置框里点开的「记录日志」开关一律作废。开关不再直接
+     * cn: 上一轮配置框里点开的「打印日志」开关一律作废。开关不再直接
      * 发起连接，用户点了取消/关窗后意图会残留，不清理会让下一次的
      * 按钮显示与实际意图对不上。
      */

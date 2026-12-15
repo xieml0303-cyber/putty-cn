@@ -1048,7 +1048,7 @@ struct recent_conn *get_recent_conns(int *count)
                 get_reg_dword(key, valname, &protval) ? (int)protval : 0;
         }
         /*
-         * cn: 上次连接有没有勾「记录日志」。旧条目没有 N.logging，
+         * cn: 上次连接有没有勾「打印日志」。旧条目没有 N.logging，
          * 读回 0 = 未记录，回填时保持不勾选 —— 与旧行为一致。
          */
         snprintf(valname, sizeof(valname), "%d.logging", n);
@@ -1096,7 +1096,7 @@ static void put_recent_conns(struct recent_conn *list, int n)
             put_reg_dword(key, valname, (DWORD)list[i].protocol);
         }
         /*
-         * cn: 「记录日志」非 0 才落盘 —— 与协议同构，未勾选不写值，
+         * cn: 「打印日志」非 0 才落盘 —— 与协议同构，未勾选不写值，
          * 读回 0 即保持不勾选。不勾的条目完全等同旧条目。
          */
         if (list[i].logging > 0) {
@@ -1171,7 +1171,7 @@ void add_recent_conn(const char *host, int port, const char *username,
      */
     newlist[j].protocol = (protocol > 0) ? protocol : 0;
     /*
-     * cn: 「记录日志」不再持久化（2026-11-19 主人定：默认关闭）。
+     * cn: 「打印日志」不再持久化（2026-11-19 主人定：默认关闭）。
      * 日志是每次连接现决定的一次性意愿，此前把它存进历史条目，
      * 导致下次加载会话时又自动勾上。这里一律写 0 —— put_recent_conns
      * 见 logging<=0 就不会写 %d.logging 值，旧条目里的残留也会被覆盖清零。
@@ -1198,7 +1198,7 @@ void add_recent_conn(const char *host, int port, const char *username,
         newlist[j].host = dupstr(old[i].host);
         newlist[j].port = old[i].port;
         newlist[j].protocol = old[i].protocol;
-        newlist[j].logging = 0;  /* cn: 记录日志不再持久化，旧值不继承 */
+        newlist[j].logging = 0;  /* cn: 打印日志不再持久化，旧值不继承 */
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);
@@ -1230,7 +1230,7 @@ void del_recent_conn(const char *host, int port, const char *username)
          * 就漏过，2026-11-16 随日志开关一起补齐。
          */
         newlist[j].protocol = old[i].protocol;
-        newlist[j].logging = 0;  /* cn: 记录日志不再持久化，旧值不继承 */
+        newlist[j].logging = 0;  /* cn: 打印日志不再持久化，旧值不继承 */
         newlist[j].username = dupstr(old[i].username);
         newlist[j].folder = dupstr(old[i].folder);
         newlist[j].label = dupstr(old[i].label);

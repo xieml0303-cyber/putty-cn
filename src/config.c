@@ -463,7 +463,7 @@ static void fill_serial_port_list(dlgcontrol *ctrl, dlgparam *dlg,
 static void cn_refresh_userbox(dlgparam *dlg);
 
 /*
- * cn: 「记录日志」的意图槽位。定义提前到这里，因为 config_host_handler
+ * cn: 「打印日志」的意图槽位。定义提前到这里，因为 config_host_handler
  * 改目标时要按新主机名重算日志路径（见该函数 EVENT_VALCHANGE 分支）。
  * 原定义在下方 cn_take_log_request 附近，C 不允许在定义之前引用。
  */
@@ -569,7 +569,7 @@ static void config_host_handler(dlgcontrol *ctrl, dlgparam *dlg,
         cn_session_buttons_changed(dlg, conf);
 
         /*
-         * cn: 改主机名/串口后，若「记录日志」已勾选，必须按新目标重算
+         * cn: 改主机名/串口后，若「打印日志」已勾选，必须按新目标重算
          * 日志文件名（2026-11-19）。一次性日志的文件名是「点勾选时」
          * 按当时的目标定死的（见 cn_log_path_for_runtime）；典型翻车
          * 场景：选中历史会话 10.0.0.1（路径定成 10.0.0.1）→ 把主机名
@@ -941,7 +941,7 @@ static void cn_set_button_stopping(dlgparam *dlg, dlgcontrol *ctrl,
 }
 
 /*
- * cn: 用户在会话页点了「记录日志」。
+ * cn: 用户在会话页点了「打印日志」。
  *
  * 需求是「一次性生效」：只在本次连接记，绝不写注册表、也不让保存按钮
  * 变脏。所以这里跟「文件传输」用同一套意图标志的办法 —— 点按钮时置位
@@ -964,7 +964,7 @@ int cn_take_log_request(char **path_out)
 }
 
 /*
- * cn: 把「记录日志」的意图落到 Conf 上。
+ * cn: 把「打印日志」的意图落到 Conf 上。
  *
  * 调用点必须在窗口自己那份 Conf 副本上、且在 log_init 之前：log_init
  * 会再 conf_copy 一次，logtype/logfilename 都从这份副本读，所以用户
@@ -991,11 +991,11 @@ void cn_apply_log_request(Conf *conf)
 }
 
 /*
- * cn: 丢掉尚未消费的「记录日志」意图。
+ * cn: 丢掉尚未消费的「打印日志」意图。
  *
  * 开关按钮不再结束配置框，所以意图可能在配置框里被点开之后，用户又
  * 点了「取消」/直接关窗 —— 那次连接根本没发生。若不清理，下一次打开
- * 配置框时按钮显示「记录日志」，静态槽位里却还留着上一轮的路径，
+ * 配置框时按钮显示「打印日志」，静态槽位里却还留着上一轮的路径，
  * 两者对不上，用户点了连接就会莫名其妙开始记录。
  *
  * 在 do_config 入口调用：每次进配置框都是全新一轮，上一轮的开关状态
@@ -1020,7 +1020,7 @@ void cn_reset_save_session_request(void)
 }
 
 /*
- * cn: 按历史条目里记的开关状态，把「记录日志」意图置位或清掉。
+ * cn: 按历史条目里记的开关状态，把「打印日志」意图置位或清掉。
  *
  * 回填走的仍是静态槽位，不碰 Conf 的 logtype —— 用户配置保持干净，
  * 下次开程序默认还是不记录。这与「协议」那种回填不同：协议是连接
@@ -1126,7 +1126,7 @@ char *cn_log_path_for_runtime(Conf *conf)
 }
 
 /*
- * cn: 「记录日志」复选框的 handler（2026-11-09 由按钮改版）。
+ * cn: 「打印日志」复选框的 handler（2026-11-09 由按钮改版）。
  *
  * 与 conf_checkbox_handler 的根本区别：勾选结果不进 Conf，只写进静态
  * 意图槽位。Conf 一旦被写就会点亮「保存」按钮、并可能被落盘，而这条
@@ -1313,7 +1313,7 @@ static void loggingbuttons_handler(dlgcontrol *ctrl, dlgparam *dlg,
     int button;
     Conf *conf = (Conf *)data;
     /* This function works just like the standard radio-button handler,
-     * but it has to fall back to "不记录日志" in situations where the
+     * but it has to fall back to "不打印日志" in situations where the
      * configured logging type isn't applicable.
      */
     if (event == EVENT_REFRESH) {
@@ -2135,7 +2135,7 @@ static void cn_reset_session_inputs(struct sessionsaver_data *ssd,
  * 但不影响已保存的「默认设置」—— 是否落盘仍由用户点「保存」决定。
  *
  * 历史会话、目录与密码槽位属于用户数据/一次性状态：历史与目录保留，
- * 密码槽位、记录日志与「保存会话」两个一次性意图清零。重置后整框刷新，
+ * 密码槽位、打印日志与「保存会话」两个一次性意图清零。重置后整框刷新，
  * 连接类型回到默认 SSH。
  */
 static void cn_restore_factory_defaults(struct sessionsaver_data *ssd,
@@ -2301,7 +2301,7 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
     }
 
     /*
-     * cn: 「记录日志」复选框的勾选态跟着意图走。
+     * cn: 「打印日志」复选框的勾选态跟着意图走。
      *
      * 切页回来时控件是新建的，勾选态回到未勾选 —— 若此时意图还开着，
      * 复选框就会显示成未开启，与实际状态对不上。所以每次刷新都按静态
@@ -2365,7 +2365,7 @@ static void refresh_session_buttons(struct sessionsaver_data *ssd,
     /*
      * cn: 明文显示状态跟着刷新走。切页回来密码框是新建的，又回到掩码
      * 态，用户明明开着明文却被悄悄盖回去，这里照 pass_plain 重施加。
-     * 存活检查的理由同上面的「记录日志」复选框：切到别的页之后本页
+     * 存活检查的理由同上面的「打印日志」复选框：切到别的页之后本页
      * 控件已销毁，直接拿指针去 dlg_findbyctrl 会命中 assert。
      *
      * 顺带把框内的清除 / 眼睛图标装回去 —— 切页后是新控件，挂在旧
@@ -3646,7 +3646,7 @@ static void select_history_entry(struct sessionsaver_data *ssd,
             /* 这是程序回填，不是用户清空，别把记录里的密码当垃圾删了。 */
             cn_password_cleared_by_user = false;
             /*
-             * cn: 「记录日志」默认关闭（2026-11-19 主人定）。
+             * cn: 「打印日志」默认关闭（2026-11-19 主人定）。
              *
              * 以前这里按 rc->logging 回填勾选，导致"这次勾过日志"被记住，
              * 下次加载历史会话时又自动勾上。日志本就是每次连接现决定的
@@ -3725,7 +3725,7 @@ char *cn_persist_default_settings(Conf *conf)
     /*
      * cn: 会话日志同样是「本次窗口的临时状态」，不落盘（2026-11-09）。
      *
-     * 「日志」菜单里点「开始记录日志」会往窗口这份 Conf 写 logtype 与
+     * 「日志」菜单里点「开始打印日志」会往窗口这份 Conf 写 logtype 与
      * logfilename —— 那是运行态注入，用户的本意绝不是「以后每次启动都
      * 记日志」。若不加处理，这里 save_settings 会把整份 Conf 原样写进
      * 注册表，LogType 和那个带时间戳的文件名就被固化成全局默认，下一次
@@ -5592,8 +5592,8 @@ static void cn_fkey_handler(dlgcontrol *ctrl, dlgparam *dlg,
         { CN_FKEY_NONE, "未绑定" },
         { CN_FKEY_NEWSESS, "新建会话" },
         { CN_FKEY_RESTART, "重启会话" },
-        { CN_FKEY_LOGSTART, "开始记录日志" },
-        { CN_FKEY_LOGSTOP, "停止记录日志" },
+        { CN_FKEY_LOGSTART, "开始打印日志" },
+        { CN_FKEY_LOGSTOP, "停止打印日志" },
         { CN_FKEY_RESET, "复位终端" },
         { CN_FKEY_FULLSCREEN, "切换全屏" },
         { CN_FKEY_COPYALL, "复制全部到剪贴板" },
@@ -6007,10 +6007,10 @@ void setup_config_box(struct controlbox *b, bool midsession,
         ssd->initbutton->column = 1;
         ssd->initbutton->button.cn_smallfont = true;
         /*
-         * cn: 「记录日志」—— 一次性开关，只对本次连接生效。
+         * cn: 「打印日志」—— 一次性开关，只对本次连接生效。
          *
          * 2026-11-09 主人改版：由按钮改为复选框。原按钮靠文字变化
-         * （记录日志 ↔ 关闭记录）表达状态，切页回来焦点被上游
+         * （打印日志 ↔ 关闭记录）表达状态，切页回来焦点被上游
          * SetFocus(treeview) 抢走，蓝框消失后光看文字容易忽略状态；
          * 复选框自带勾选态，不依赖焦点也能一眼看出开没开。
          *
@@ -6019,7 +6019,7 @@ void setup_config_box(struct controlbox *b, bool midsession,
          * 勾选只改意图，不写 Conf、不点亮保存按钮 —— 这是「一次性」的
          * 全部含义，因此用自有 handler 而非 conf_checkbox_handler。
          */
-        ssd->logbutton = ctrl_checkbox(s, "记录日志", NO_SHORTCUT,
+        ssd->logbutton = ctrl_checkbox(s, "打印日志", NO_SHORTCUT,
                                        HELPCTX(logging_main),
                                        cn_session_logcheckbox_handler, P(ssd));
         ssd->logbutton->column = 1;
@@ -6027,7 +6027,7 @@ void setup_config_box(struct controlbox *b, bool midsession,
          * cn: 「保存会话」—— 默认勾选，与加框之前行为一致；取消勾选后
          * 本次连接/文件传输不写入「已保存的会话」。同日志框一样是一次性
          * 意图，不写 Conf、不触发保存按钮，只由 handler 改意图槽位。
-         * 位置紧跟在「记录日志」下方（dialog.c 的布局函数钉）。
+         * 位置紧跟在「打印日志」下方（dialog.c 的布局函数钉）。
          */
         ssd->savebutton2 = ctrl_checkbox(s, "保存会话", NO_SHORTCUT,
                                          HELPCTX(no_help),
