@@ -80,5 +80,17 @@ jobs:
         run: |
           $script = (Resolve-Path 'src/test/cn_config_smoke.txt').Path
           $exe = (Resolve-Path 'src/build-selftest/putty.exe').Path
-          & $exe -cn-autotest $script
-          if ($LASTEXITCODE -ne 0) { throw "config smoke failed with exit code $LASTEXITCODE" }
+          try {
+            $p = Start-Process -FilePath $exe -ArgumentList '-cn-autotest', $script -Wait -PassThru
+            "ExitCode: 0x$('{0:X8}' -f $p.ExitCode) ($($p.ExitCode))"
+          } catch {
+            "Start-Process failed: $_"
+            exit 1
+          }
+          if (Test-Path 'src/test/cn_config_smoke.txt.result.txt') {
+            "--- result tail ---"
+            Get-Content 'src/test/cn_config_smoke.txt.result.txt' | Select-Object -Last 12
+          } else {
+            "no result file written"
+          }
+          if ($p.ExitCode -ne 0) { throw "config smoke failed" }
